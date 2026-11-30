@@ -1,16 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'pages/chat/chat_page.dart';
-import 'pages/hosts/hosts_page.dart';
-import 'pages/onboarding/login_page.dart';
 import 'pages/onboarding/qr_pairing_page.dart';
-import 'pages/sessions/session_page.dart';
+import 'pages/settings/settings_page.dart';
 import 'theme/dsh_theme.dart';
 
 class DshSunlitApp extends StatefulWidget {
-  final bool initialLoggedIn;
-
-  const DshSunlitApp({super.key, this.initialLoggedIn = false});
+  const DshSunlitApp({super.key});
 
   @override
   State<DshSunlitApp> createState() => _DshSunlitAppState();
@@ -23,44 +19,29 @@ class _DshSunlitAppState extends State<DshSunlitApp> {
   void initState() {
     super.initState();
     _router = GoRouter(
-      initialLocation: widget.initialLoggedIn ? '/hosts' : '/login',
+      initialLocation: '/',
       routes: [
         GoRoute(
-          path: '/login',
-          builder: (context, state) => const LoginPage(),
+          path: '/',
+          builder: (context, state) {
+            final extra = state.extra as Map<String, Object?>?;
+            return ChatPage(
+              initialSessionId: extra?['sessionId'] as String?,
+              initialTitle: extra?['title'] as String?,
+            );
+          },
+        ),
+        GoRoute(
+          path: '/settings',
+          builder: (context, state) {
+            final tabParam = state.uri.queryParameters['tab'];
+            final tab = int.tryParse(tabParam ?? '') ?? 0;
+            return SettingsPage(initialTab: tab);
+          },
         ),
         GoRoute(
           path: '/qr-pairing',
           builder: (context, state) => const QrPairingPage(),
-        ),
-        GoRoute(
-          path: '/hosts',
-          builder: (context, state) => const HostsPage(),
-        ),
-        GoRoute(
-          path: '/sessions/:hostId',
-          builder: (context, state) {
-            final hostId = state.pathParameters['hostId']!;
-            final extra = state.extra as Map<String, Object?>?;
-            final hostName = (extra?['hostName'] as String?) ?? '远程主机';
-            return SessionPage(hostId: hostId, hostName: hostName);
-          },
-        ),
-        GoRoute(
-          path: '/chat/:hostId/:sessionId',
-          builder: (context, state) {
-            final hostId = state.pathParameters['hostId']!;
-            final sessionId = state.pathParameters['sessionId']!;
-            final extra = state.extra as Map<String, Object?>?;
-            final hostName = (extra?['hostName'] as String?) ?? '远程主机';
-            final initialTitle = extra?['title'] as String?;
-            return ChatPage(
-              hostId: hostId,
-              hostName: hostName,
-              sessionId: sessionId,
-              initialTitle: initialTitle,
-            );
-          },
         ),
       ],
     );
@@ -75,9 +56,9 @@ class _DshSunlitAppState extends State<DshSunlitApp> {
   @override
   Widget build(BuildContext context) {
     return MaterialApp.router(
-      title: 'Dsh Sunlit',
+      title: 'DeepSeek Harness',
       debugShowCheckedModeBanner: false,
-      theme: DshTheme.darkTheme,
+      theme: DshTheme.lightTheme,
       routerConfig: _router,
     );
   }

@@ -1,25 +1,34 @@
 import 'package:dsh_client/dsh_client.dart';
+import 'package:dsh_remote/dsh_remote.dart';
 import 'package:flutter/material.dart';
-import 'package:intl/intl.dart';
 import '../../data/sessions_provider.dart';
 import '../../theme/dsh_colors.dart';
+import '../common/dsh_brand_logo.dart';
 
 class SessionDrawer extends StatefulWidget {
-  final DshClient client;
-  final String hostName;
-  final String currentSessionId;
+  final SessionsProvider? sessionsProvider;
+  final RemoteUser? currentUser;
+  final RemoteHost? connectedHost;
+  final String? currentSessionId;
   final void Function(String sessionId, String title) onSelectSession;
-  final Future<void> Function() onCreateSession;
-  final VoidCallback onSwitchHost;
+  final Future<void> Function({String? workspaceId}) onCreateSession;
+  final VoidCallback onOpenRemoteSettings;
+  final VoidCallback onOpenGeneralSettings;
+  final VoidCallback onOpenModelSettings;
+  final VoidCallback onOpenArchivedSessions;
 
   const SessionDrawer({
     super.key,
-    required this.client,
-    required this.hostName,
+    required this.sessionsProvider,
+    required this.currentUser,
+    required this.connectedHost,
     required this.currentSessionId,
     required this.onSelectSession,
     required this.onCreateSession,
-    required this.onSwitchHost,
+    required this.onOpenRemoteSettings,
+    required this.onOpenGeneralSettings,
+    required this.onOpenModelSettings,
+    required this.onOpenArchivedSessions,
   });
 
   @override
@@ -27,31 +36,35 @@ class SessionDrawer extends StatefulWidget {
 }
 
 class _SessionDrawerState extends State<SessionDrawer> {
-  late final SessionsProvider _sessionsProvider;
-
-  @override
-  void initState() {
-    super.initState();
-    _sessionsProvider = SessionsProvider(client: widget.client)..start();
-  }
+  final Set<String> _collapsedWorkspaceIds = {};
+  bool _showSearch = false;
+  String _searchQuery = '';
+  final TextEditingController _searchController = TextEditingController();
 
   @override
   void dispose() {
-    _sessionsProvider.dispose();
+    _searchController.dispose();
     super.dispose();
   }
 
-  Future<void> _renameSession(SessionSummary session) async {
-    final initial = session.title ?? '';
-    final controller = TextEditingController(text: initial);
-    final newTitle = await showDialog<String>(
+  String _formatRelativeTime(DateTime time) {
+    final diff = DateTime.now().difference(time);
+    if (diff.inMinutes < 1) return '刚刚';
+    if (diff.inHours < 1) return '${diff.inMinutes}分';
+    if (diff.inDays < 1) return '${diff.inHours}小时';
+    if (diff.inDays < 30) return '${diff.inDays}天';
+    return '${time.month}/${time.day}';
+  }
+
+  Future<void> _renameSession(
+    SessionsProvider provider,
+    SessionSummary session,
+  ) async {
+    final controller = TextEditingController(text: session.title ?? '');
+    final nextTitle = await showDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
-        backgroundColor: DshColors.bgSurface,
-        title: const Text(
-          '重命名会话',
-          style: TextStyle(color: DshColors.textPrimary),
-        ),
+        title: const Text('重命名会话'),
         content: TextField(
           controller: controller,
           autofocus: true,
@@ -70,242 +83,608 @@ class _SessionDrawerState extends State<SessionDrawer> {
       ),
     );
     controller.dispose();
-    if (newTitle == null || newTitle.isEmpty) return;
-
-    await _sessionsProvider.renameSession(session.sessionId, newTitle);
+    if (nextTitle == null || nextTitle.isEmpty) return;
+    await provider.renameSession(session.sessionId, nextTitle);
   }
 
-  Future<void> _archiveSession(SessionSummary session) async {
-    await _sessionsProvider.archiveSession(session.sessionId);
+  void _showFeatureTip(String label) {
+    Navigator.of(context).pop();
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('$label 请通过桌面端查看或前往设置管理'),
+        duration: const Duration(seconds: 2),
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
+    final provider = widget.sessionsProvider;
+
     return Drawer(
-      backgroundColor: DshColors.bgBase,
+      width: 296,
+      backgroundColor: DshColors.bgSidebar,
+      surfaceTintColor: Colors.transparent,
       child: SafeArea(
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 12, 12, 10),
-              child: Row(
-                children: [
-                  const Icon(
-                    Icons.computer_rounded,
-                    color: DshColors.accent,
-                    size: 20,
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Text(
-                      widget.hostName,
-                      style: const TextStyle(
-                        color: DshColors.textPrimary,
-                        fontSize: 15,
-                        fontWeight: FontWeight.w600,
-                      ),
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-                  TextButton(
-                    onPressed: widget.onSwitchHost,
-                    child: const Text('切换主机', style: TextStyle(fontSize: 12)),
-                  ),
-                ],
-              ),
+            const Padding(
+              padding: EdgeInsets.fromLTRB(18, 12, 16, 12),
+              child: DshBrandHeader(),
             ),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 14),
-              child: FilledButton.icon(
-                onPressed: () async {
-                  Navigator.of(context).pop();
-                  await widget.onCreateSession();
-                },
-                icon: const Icon(Icons.add_comment_rounded, size: 18),
-                label: const Text('新建对话'),
+              child: Material(
+                color: DshColors.bgBase,
+                borderRadius: BorderRadius.circular(12),
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(12),
+                  onTap: () async {
+                    Navigator.of(context).pop();
+                    await widget.onCreateSession();
+                  },
+                  child: Container(
+                    height: 42,
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: DshColors.border),
+                    ),
+                    child: const Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(
+                          Icons.add_circle_outline_rounded,
+                          size: 17,
+                          color: DshColors.textPrimary,
+                        ),
+                        SizedBox(width: 7),
+                        Text(
+                          '新会话',
+                          style: TextStyle(
+                            color: DshColors.textPrimary,
+                            fontSize: 14,
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
               ),
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: 10),
+            _SidebarMenuItem(
+              icon: Icons.extension_outlined,
+              label: '插件与模型',
+              onTap: () {
+                Navigator.of(context).pop();
+                widget.onOpenModelSettings();
+              },
+            ),
+            _SidebarMenuItem(
+              icon: Icons.schedule_rounded,
+              label: '自动化任务',
+              onTap: () => _showFeatureTip('自动化任务'),
+            ),
+            _SidebarMenuItem(
+              icon: Icons.menu_book_outlined,
+              label: '技能中心',
+              onTap: () => _showFeatureTip('技能中心'),
+            ),
+            _SidebarMenuItem(
+              icon: Icons.inventory_2_outlined,
+              label: '归档会话',
+              onTap: () {
+                Navigator.of(context).pop();
+                widget.onOpenArchivedSessions();
+              },
+            ),
+            const SizedBox(height: 10),
             Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
+              padding: const EdgeInsets.fromLTRB(18, 4, 10, 4),
               child: Row(
                 children: [
                   const Expanded(
                     child: Text(
-                      '桌面端实时会话',
+                      '工作区',
                       style: TextStyle(
-                        color: DshColors.textSecondary,
+                        color: DshColors.textTertiary,
                         fontSize: 12,
-                        fontWeight: FontWeight.w600,
+                        fontWeight: FontWeight.w500,
                       ),
                     ),
                   ),
                   IconButton(
-                    onPressed: () => _sessionsProvider.refresh(),
-                    icon: const Icon(
-                      Icons.refresh_rounded,
-                      size: 18,
-                      color: DshColors.textTertiary,
-                    ),
                     visualDensity: VisualDensity.compact,
-                    tooltip: '立即同步',
+                    iconSize: 17,
+                    color: _showSearch
+                        ? DshColors.accent
+                        : DshColors.textSecondary,
+                    onPressed: () {
+                      setState(() {
+                        _showSearch = !_showSearch;
+                        if (!_showSearch) {
+                          _searchQuery = '';
+                          _searchController.clear();
+                        }
+                      });
+                    },
+                    icon: const Icon(Icons.search_rounded),
+                    tooltip: '搜索会话',
                   ),
+                  if (provider != null)
+                    IconButton(
+                      visualDensity: VisualDensity.compact,
+                      iconSize: 17,
+                      color: DshColors.textSecondary,
+                      onPressed: () => provider.refresh(),
+                      icon: const Icon(Icons.refresh_rounded),
+                      tooltip: '同步工作区',
+                    ),
                 ],
               ),
             ),
-            Expanded(
-              child: AnimatedBuilder(
-                animation: _sessionsProvider,
-                builder: (context, _) {
-                  final sessions = _sessionsProvider.sessions;
-                  if (_sessionsProvider.isLoading && sessions.isEmpty) {
-                    return const Center(child: CircularProgressIndicator());
-                  }
-                  if (_sessionsProvider.error != null && sessions.isEmpty) {
-                    return Center(
-                      child: Padding(
-                        padding: const EdgeInsets.all(16),
-                        child: Text(
-                          '同步失败: ${_sessionsProvider.error}',
-                          style: const TextStyle(
-                            color: DshColors.textSecondary,
-                            fontSize: 12,
-                          ),
-                          textAlign: TextAlign.center,
-                        ),
-                      ),
-                    );
-                  }
-                  if (sessions.isEmpty) {
-                    return const Center(
-                      child: Text(
-                        '暂无其他会话',
-                        style: TextStyle(
-                          color: DshColors.textTertiary,
-                          fontSize: 13,
-                        ),
-                      ),
-                    );
-                  }
-
-                  return ListView.builder(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 4,
+            if (_showSearch)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(14, 2, 14, 8),
+                child: TextField(
+                  controller: _searchController,
+                  onChanged: (v) => setState(() => _searchQuery = v.trim()),
+                  style: const TextStyle(fontSize: 13),
+                  decoration: const InputDecoration(
+                    hintText: '搜索会话标题…',
+                    isDense: true,
+                    contentPadding: EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 8,
                     ),
-                    itemCount: sessions.length,
-                    itemBuilder: (_, index) {
-                      final s = sessions[index];
-                      final isCurrent = s.sessionId == widget.currentSessionId;
-                      final title = (s.title?.trim().isNotEmpty ?? false)
-                          ? s.title!
-                          : (s.blank ? '空白会话' : s.sessionId);
-                      final dateStr =
-                          DateFormat('MM-dd HH:mm').format(s.updatedAt.toLocal());
+                  ),
+                ),
+              ),
+            Expanded(
+              child: provider == null
+                  ? _buildDisconnectedState()
+                  : AnimatedBuilder(
+                      animation: provider,
+                      builder: (context, _) => _buildWorkspaceList(provider),
+                    ),
+            ),
+            const Divider(height: 1, color: DshColors.borderLight),
+            _BottomFooterItem(
+              icon: Icons.desktop_windows_outlined,
+              label: 'Remote',
+              trailing: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    width: 7,
+                    height: 7,
+                    decoration: BoxDecoration(
+                      color: widget.connectedHost != null
+                          ? DshColors.toolSuccess
+                          : DshColors.textTertiary,
+                      shape: BoxShape.circle,
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 110),
+                    child: Text(
+                      widget.connectedHost?.name ?? '未连接',
+                      style: const TextStyle(
+                        color: DshColors.textSecondary,
+                        fontSize: 12,
+                      ),
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ],
+              ),
+              onTap: () {
+                Navigator.of(context).pop();
+                widget.onOpenRemoteSettings();
+              },
+            ),
+            _BottomFooterItem(
+              leading: CircleAvatar(
+                radius: 13,
+                backgroundColor: DshColors.accentSoft,
+                child: Text(
+                  (widget.currentUser?.account.isNotEmpty ?? false)
+                      ? widget.currentUser!.account[0].toUpperCase()
+                      : '晴',
+                  style: const TextStyle(
+                    color: DshColors.accent,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+              label: widget.currentUser?.account ?? '设置与登录',
+              trailing: const Icon(
+                Icons.settings_outlined,
+                size: 16,
+                color: DshColors.textTertiary,
+              ),
+              onTap: () {
+                Navigator.of(context).pop();
+                widget.onOpenGeneralSettings();
+              },
+            ),
+            const SizedBox(height: 4),
+          ],
+        ),
+      ),
+    );
+  }
 
-                      return Padding(
-                        padding: const EdgeInsets.only(bottom: 4),
-                        child: InkWell(
-                          borderRadius: BorderRadius.circular(10),
-                          onTap: () {
-                            Navigator.of(context).pop();
-                            if (!isCurrent) {
-                              widget.onSelectSession(s.sessionId, title);
-                            }
-                          },
-                          child: Container(
-                            padding: const EdgeInsets.fromLTRB(12, 10, 4, 10),
-                            decoration: BoxDecoration(
-                              color: isCurrent
-                                  ? DshColors.accent.withValues(alpha: 0.14)
-                                  : Colors.transparent,
-                              borderRadius: BorderRadius.circular(10),
-                              border: Border.all(
-                                color: isCurrent
-                                    ? DshColors.accent.withValues(alpha: 0.45)
-                                    : Colors.transparent,
-                              ),
-                            ),
-                            child: Row(
-                              children: [
-                                Icon(
-                                  s.running
-                                      ? Icons.play_circle_outline_rounded
-                                      : Icons.chat_bubble_outline_rounded,
-                                  size: 16,
-                                  color: s.running
-                                      ? DshColors.toolRunning
-                                      : (isCurrent
-                                          ? DshColors.accent
-                                          : DshColors.textTertiary),
-                                ),
-                                const SizedBox(width: 10),
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      Text(
-                                        title,
-                                        style: TextStyle(
-                                          color: isCurrent
-                                              ? DshColors.textPrimary
-                                              : DshColors.textSecondary,
-                                          fontSize: 13,
-                                          fontWeight: isCurrent
-                                              ? FontWeight.w600
-                                              : FontWeight.normal,
-                                        ),
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                      ),
-                                      const SizedBox(height: 2),
-                                      Text(
-                                        dateStr,
-                                        style: const TextStyle(
-                                          color: DshColors.textTertiary,
-                                          fontSize: 10,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                                PopupMenuButton<String>(
-                                  icon: const Icon(
-                                    Icons.more_vert_rounded,
-                                    size: 16,
-                                    color: DshColors.textTertiary,
-                                  ),
-                                  color: DshColors.bgElevated,
-                                  onSelected: (action) {
-                                    if (action == 'rename') {
-                                      _renameSession(s);
-                                    } else if (action == 'archive') {
-                                      _archiveSession(s);
-                                    }
-                                  },
-                                  itemBuilder: (_) => const [
-                                    PopupMenuItem(
-                                      value: 'rename',
-                                      child: Text('重命名'),
-                                    ),
-                                    PopupMenuItem(
-                                      value: 'archive',
-                                      child: Text('归档'),
-                                    ),
-                                  ],
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
+  Widget _buildDisconnectedState() {
+    return Padding(
+      padding: const EdgeInsets.all(20),
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          const Icon(
+            Icons.link_off_rounded,
+            size: 36,
+            color: DshColors.textTertiary,
+          ),
+          const SizedBox(height: 10),
+          const Text(
+            '尚未连接桌面端主机',
+            style: TextStyle(
+              color: DshColors.textSecondary,
+              fontSize: 13,
+              fontWeight: FontWeight.w500,
+            ),
+          ),
+          const SizedBox(height: 6),
+          const Text(
+            '点击下方 Remote 配对或连接你的 Windows DSH',
+            textAlign: TextAlign.center,
+            style: TextStyle(color: DshColors.textTertiary, fontSize: 12),
+          ),
+          const SizedBox(height: 14),
+          OutlinedButton(
+            onPressed: () {
+              Navigator.of(context).pop();
+              widget.onOpenRemoteSettings();
+            },
+            child: const Text('前往配对连接', style: TextStyle(fontSize: 13)),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildWorkspaceList(SessionsProvider provider) {
+    if (provider.isLoading && provider.activeSessions.isEmpty) {
+      return const Center(
+        child: SizedBox(
+          width: 22,
+          height: 22,
+          child: CircularProgressIndicator(strokeWidth: 2),
+        ),
+      );
+    }
+
+    final workspaces = provider.workspaces;
+    final ungrouped = provider.ungroupedSessions;
+    final query = _searchQuery.toLowerCase();
+
+    bool matches(SessionSummary s) {
+      if (query.isEmpty) return true;
+      final t = (s.title ?? s.sessionId).toLowerCase();
+      return t.contains(query);
+    }
+
+    if (workspaces.isEmpty && ungrouped.isEmpty) {
+      return const Center(
+        child: Text(
+          '暂无会话',
+          style: TextStyle(color: DshColors.textTertiary, fontSize: 13),
+        ),
+      );
+    }
+
+    return ListView(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
+      children: [
+        for (final ws in workspaces) ...[
+          _buildWorkspaceSection(
+            provider: provider,
+            id: ws.workspaceId,
+            title: ws.title.isNotEmpty ? ws.title : ws.path,
+            sessions: provider.sessionsInWorkspace(ws).where(matches).toList(),
+            workspaceIdForNew: ws.workspaceId,
+          ),
+        ],
+        if (ungrouped.isNotEmpty || workspaces.isEmpty)
+          _buildWorkspaceSection(
+            provider: provider,
+            id: '__default__',
+            title: '默认工作区',
+            sessions: ungrouped.where(matches).toList(),
+            workspaceIdForNew: null,
+          ),
+      ],
+    );
+  }
+
+  Widget _buildWorkspaceSection({
+    required SessionsProvider provider,
+    required String id,
+    required String title,
+    required List<SessionSummary> sessions,
+    required String? workspaceIdForNew,
+  }) {
+    final collapsed = _collapsedWorkspaceIds.contains(id);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        InkWell(
+          borderRadius: BorderRadius.circular(8),
+          onTap: () {
+            setState(() {
+              if (collapsed) {
+                _collapsedWorkspaceIds.remove(id);
+              } else {
+                _collapsedWorkspaceIds.add(id);
+              }
+            });
+          },
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
+            child: Row(
+              children: [
+                const Icon(
+                  Icons.folder_outlined,
+                  size: 16,
+                  color: DshColors.textSecondary,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    title,
+                    style: const TextStyle(
+                      color: DshColors.textPrimary,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w500,
+                    ),
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                if (workspaceIdForNew != null)
+                  InkWell(
+                    borderRadius: BorderRadius.circular(6),
+                    onTap: () async {
+                      Navigator.of(context).pop();
+                      await widget.onCreateSession(
+                        workspaceId: workspaceIdForNew,
                       );
                     },
-                  );
-                },
+                    child: const Padding(
+                      padding: EdgeInsets.all(2),
+                      child: Icon(
+                        Icons.add_rounded,
+                        size: 15,
+                        color: DshColors.textTertiary,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+        if (!collapsed)
+          for (final s in sessions) _buildSessionRow(provider, s),
+      ],
+    );
+  }
+
+  Widget _buildSessionRow(SessionsProvider provider, SessionSummary s) {
+    final isCurrent = s.sessionId == widget.currentSessionId;
+    final isPinned = provider.pinnedSessionIds.contains(s.sessionId);
+    final title = (s.title?.trim().isNotEmpty ?? false)
+        ? s.title!
+        : (s.blank ? '新会话' : s.sessionId);
+    final timeStr = _formatRelativeTime(s.updatedAt.toLocal());
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 2),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(8),
+        onTap: () {
+          Navigator.of(context).pop();
+          if (!isCurrent) {
+            widget.onSelectSession(s.sessionId, title);
+          }
+        },
+        onLongPress: () => _showSessionActions(provider, s, isPinned),
+        child: Container(
+          padding: const EdgeInsets.fromLTRB(10, 7, 8, 7),
+          decoration: BoxDecoration(
+            color: isCurrent ? DshColors.bgHover : Colors.transparent,
+            borderRadius: BorderRadius.circular(8),
+          ),
+          child: Row(
+            children: [
+              SizedBox(
+                width: 20,
+                child: isPinned
+                    ? const Icon(
+                        Icons.star_rounded,
+                        size: 15,
+                        color: DshColors.starGold,
+                      )
+                    : (s.running
+                        ? const SizedBox(
+                            width: 11,
+                            height: 11,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 1.6,
+                              color: DshColors.accent,
+                            ),
+                          )
+                        : const SizedBox.shrink()),
+              ),
+              Expanded(
+                child: Text(
+                  title,
+                  style: TextStyle(
+                    color: DshColors.textPrimary,
+                    fontSize: 13,
+                    fontWeight: isCurrent ? FontWeight.w600 : FontWeight.normal,
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              const SizedBox(width: 6),
+              Text(
+                timeStr,
+                style: const TextStyle(
+                  color: DshColors.textTertiary,
+                  fontSize: 11,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _showSessionActions(
+    SessionsProvider provider,
+    SessionSummary s,
+    bool isPinned,
+  ) async {
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: DshColors.bgBase,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: Icon(
+                isPinned ? Icons.star_border_rounded : Icons.star_rounded,
+                color: DshColors.starGold,
+              ),
+              title: Text(isPinned ? '取消置顶' : '置顶会话'),
+              onTap: () {
+                Navigator.of(ctx).pop();
+                provider.togglePin(s.sessionId);
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.edit_outlined),
+              title: const Text('重命名'),
+              onTap: () {
+                Navigator.of(ctx).pop();
+                _renameSession(provider, s);
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.archive_outlined),
+              title: const Text('归档会话'),
+              onTap: () {
+                Navigator.of(ctx).pop();
+                provider.archiveSession(s.sessionId);
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _SidebarMenuItem extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
+
+  const _SidebarMenuItem({
+    required this.icon,
+    required this.label,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 1),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(8),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+          child: Row(
+            children: [
+              Icon(icon, size: 17, color: DshColors.textSecondary),
+              const SizedBox(width: 10),
+              Text(
+                label,
+                style: const TextStyle(
+                  color: DshColors.textPrimary,
+                  fontSize: 13.5,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _BottomFooterItem extends StatelessWidget {
+  final IconData? icon;
+  final Widget? leading;
+  final String label;
+  final Widget? trailing;
+  final VoidCallback onTap;
+
+  const _BottomFooterItem({
+    this.icon,
+    this.leading,
+    required this.label,
+    this.trailing,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+        child: Row(
+          children: [
+            if (leading != null)
+              leading!
+            else if (icon != null)
+              Icon(icon, size: 18, color: DshColors.textSecondary),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                label,
+                style: const TextStyle(
+                  color: DshColors.textPrimary,
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w500,
+                ),
+                overflow: TextOverflow.ellipsis,
               ),
             ),
+            if (trailing != null) trailing!,
           ],
         ),
       ),

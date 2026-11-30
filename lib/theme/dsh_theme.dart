@@ -2,26 +2,27 @@ import 'package:flutter/material.dart';
 import 'dsh_colors.dart';
 
 class DshTheme {
-  static ThemeData get darkTheme {
+  static ThemeData get lightTheme {
     return ThemeData(
       useMaterial3: true,
-      brightness: Brightness.dark,
+      brightness: Brightness.light,
       scaffoldBackgroundColor: DshColors.bgBase,
       primaryColor: DshColors.accent,
-      colorScheme: const ColorScheme.dark(
+      colorScheme: const ColorScheme.light(
         primary: DshColors.accent,
         secondary: DshColors.accentSecondary,
         surface: DshColors.bgSurface,
         error: DshColors.toolError,
       ),
       appBarTheme: const AppBarTheme(
-        backgroundColor: DshColors.bgSurface,
+        backgroundColor: DshColors.bgBase,
         foregroundColor: DshColors.textPrimary,
+        surfaceTintColor: Colors.transparent,
         elevation: 0,
         centerTitle: false,
         titleTextStyle: TextStyle(
           color: DshColors.textPrimary,
-          fontSize: 18,
+          fontSize: 16,
           fontWeight: FontWeight.w600,
         ),
       ),
@@ -29,8 +30,15 @@ class DshTheme {
         color: DshColors.bgSurface,
         elevation: 0,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(12),
+          borderRadius: BorderRadius.circular(14),
           side: const BorderSide(color: DshColors.border),
+        ),
+      ),
+      dialogTheme: DialogThemeData(
+        backgroundColor: DshColors.bgSurface,
+        surfaceTintColor: Colors.transparent,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(16),
         ),
       ),
       inputDecorationTheme: InputDecorationTheme(
@@ -59,31 +67,38 @@ class DshTheme {
         style: FilledButton.styleFrom(
           backgroundColor: DshColors.accent,
           foregroundColor: Colors.white,
+          elevation: 0,
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(10),
           ),
-          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 13),
         ),
       ),
       outlinedButtonTheme: OutlinedButtonThemeData(
         style: OutlinedButton.styleFrom(
-          foregroundColor: DshColors.accent,
+          foregroundColor: DshColors.textPrimary,
           side: const BorderSide(color: DshColors.border),
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(10),
           ),
-          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 13),
         ),
       ),
       elevatedButtonTheme: ElevatedButtonThemeData(
         style: ElevatedButton.styleFrom(
           backgroundColor: DshColors.accent,
           foregroundColor: Colors.white,
+          elevation: 0,
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(10),
           ),
-          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 13),
         ),
+      ),
+      dividerTheme: const DividerThemeData(
+        color: DshColors.borderLight,
+        thickness: 1,
+        space: 1,
       ),
     );
   }

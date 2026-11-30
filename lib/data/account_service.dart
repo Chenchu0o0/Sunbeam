@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:dsh_remote/dsh_remote.dart';
 import 'package:flutter/foundation.dart';
 import 'secret_store.dart';
@@ -5,14 +6,16 @@ import 'secret_store.dart';
 class AccountService extends ChangeNotifier {
   static final AccountService _instance = AccountService._internal();
   static const String _serverUrlKey = 'dsh_sunlit.v1.server_url';
+  static const String _lastHostIdKey = 'dsh_sunlit.v1.last_host_id';
 
-  final KeychainSecretStore _secretStore = KeychainSecretStore();
+  SecretStore _secretStore = KeychainSecretStore();
 
   RemoteAccount? _account;
   RemoteUser? _currentUser;
   RemoteHost? _connectedHost;
   DshClient? _activeClient;
   RemoteConnectionState? _connectionState;
+  bool _isAutoConnecting = false;
 
   factory AccountService() => _instance;
 
@@ -33,9 +36,13 @@ class AccountService extends ChangeNotifier {
   RemoteHost? get connectedHost => _connectedHost;
   DshClient? get activeClient => _activeClient;
   RemoteConnectionState? get connectionState => _connectionState;
+  bool get isAutoConnecting => _isAutoConnecting;
   String get serverUrl => account.serverUrl.toString();
 
-  Future<void> initialize({String? serverUrl}) async {
+  Future<void> initialize({String? serverUrl, SecretStore? secretStore}) async {
+    if (secretStore != null) {
+      _secretStore = secretStore;
+    }
     final savedUrl = serverUrl ?? await _secretStore.read(_serverUrlKey);
     await _initAccount(savedUrl);
   }
@@ -69,7 +76,6 @@ class AccountService extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// 账号密码登录（支持可选自托管 Server URL）
   Future<RemoteUser> loginWithPassword({
     required String email,
     required String password,
@@ -87,12 +93,10 @@ class AccountService extends ChangeNotifier {
     return user;
   }
 
-  /// 解析扫描或粘贴的配对二维码内容
   PairingScan parseScan(String rawText) {
     return parsePairingScan(rawText);
   }
 
-  /// 解析配对会话信息（展示电脑名称和指纹给用户确认）
   Future<PairingOffer> resolvePairing(PairingScan scan) async {
     if (scan.origin != account.serverUrl) {
       await configureServer(scan.origin.toString());
@@ -100,23 +104,63 @@ class AccountService extends ChangeNotifier {
     return await account.resolvePairing(scan);
   }
 
-  /// 声称配对，返回 RemotePairing（含 8 位验证码与结果 Future）
   Future<RemotePairing> claimPairing(PairingOffer offer) async {
     return await account.claimPairing(offer);
   }
 
-  /// 配对完成后刷新本地登录态
   Future<void> refreshUser() async {
     _currentUser = await account.currentUser();
     notifyListeners();
   }
 
-  /// 获取所有关联主机
   Future<List<RemoteHost>> listHosts() async {
     return await account.listHosts();
   }
 
-  /// 连接到指定主机，返回 DshClient
+  /// 启动后静默尝试重连上次使用过的已信任在线主机
+  Future<bool> tryAutoReconnect() async {
+    if (!isLoggedIn || _activeClient != null || _isAutoConnecting) {
+      return _activeClient != null;
+    }
+
+    _isAutoConnecting = true;
+    notifyListeners();
+
+    try {
+      final lastId = await _secretStore.read(_lastHostIdKey);
+      final hosts = await listHosts();
+      RemoteHost? target;
+
+      if (lastId != null && lastId.isNotEmpty) {
+        for (final h in hosts) {
+          if (h.id == lastId && h.online && h.trust == RemoteHostTrust.pinned) {
+            target = h;
+            break;
+          }
+        }
+      }
+
+      if (target == null) {
+        final pinnedOnline = hosts
+            .where((h) => h.online && h.trust == RemoteHostTrust.pinned)
+            .toList(growable: false);
+        if (pinnedOnline.length == 1) {
+          target = pinnedOnline.first;
+        }
+      }
+
+      if (target == null) return false;
+      await connectHost(target);
+      return true;
+    } catch (e) {
+      debugPrint('[AccountService] tryAutoReconnect failed: $e');
+      return false;
+    } finally {
+      _isAutoConnecting = false;
+      notifyListeners();
+    }
+  }
+
   Future<DshClient> connectHost(
     RemoteHost host, {
     HostTrustPrompt? confirmNewHost,
@@ -139,16 +183,15 @@ class AccountService extends ChangeNotifier {
     );
     _connectedHost = host;
     _activeClient = client;
+    unawaited(_secretStore.write(_lastHostIdKey, host.id));
     notifyListeners();
     return client;
   }
 
-  /// 忘记主机已固定的公钥指纹（用于密钥变更后重新信任）
   Future<void> forgetHost(String hostId) async {
     await account.forgetHost(hostId);
   }
 
-  /// 断开当前主机连接
   Future<void> disconnectHost() async {
     final client = _activeClient;
     _activeClient = null;
@@ -160,9 +203,9 @@ class AccountService extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// 退出登录并清除凭据
   Future<void> logout() async {
     await disconnectHost();
+    await _secretStore.delete(_lastHostIdKey);
     await account.logout();
     _currentUser = null;
     notifyListeners();

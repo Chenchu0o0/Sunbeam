@@ -7,6 +7,7 @@ import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 import '../../data/account_service.dart';
 import '../../data/chat_provider.dart';
+import '../../data/sessions_provider.dart';
 import '../../theme/dsh_colors.dart';
 import '../../widgets/approval/approval_banner.dart';
 import '../../widgets/chat/model_picker_sheet.dart';
@@ -14,20 +15,17 @@ import '../../widgets/chat/permission_picker_sheet.dart';
 import '../../widgets/chat/question_card.dart';
 import '../../widgets/chat/session_drawer.dart';
 import '../../widgets/chat/todo_progress_bar.dart';
+import '../../widgets/common/dsh_brand_logo.dart';
 import '../../widgets/common/loading_indicator.dart';
 import '../../widgets/message/tool_group_card.dart';
 
 class ChatPage extends StatefulWidget {
-  final String hostId;
-  final String hostName;
-  final String sessionId;
+  final String? initialSessionId;
   final String? initialTitle;
 
   const ChatPage({
     super.key,
-    required this.hostId,
-    required this.hostName,
-    required this.sessionId,
+    this.initialSessionId,
     this.initialTitle,
   });
 
@@ -36,39 +34,123 @@ class ChatPage extends StatefulWidget {
 }
 
 class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
-  ChatProvider? _provider;
-  DshClient? _client;
   final _inputController = TextEditingController();
   final _scrollController = ScrollController();
   final _focusNode = FocusNode();
+
+  DshClient? _boundClient;
+  SessionsProvider? _sessionsProvider;
+  ChatProvider? _chatProvider;
+
+  String? _activeSessionId;
+  String? _activeSessionTitle;
+  String? _selectedWorkspaceId;
+  bool _triedAutoReconnect = false;
   int _lastItemCount = 0;
+
+  // 未建会话前的本地预选状态
+  ModelCatalog? _draftModelCatalog;
+  ModelSelection? _draftSelectedModel;
+  List<({String value, String name, String? description})> _draftPermOptions =
+      const [];
+  String? _draftPermPreset;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    final client = context.read<AccountService>().activeClient;
-    _client = client;
-    if (client != null) {
-      final provider = ChatProvider(
-        client: client,
-        sessionId: widget.sessionId,
-      );
-      provider.addListener(_onProviderUpdate);
-      provider.start();
-      _provider = provider;
-    }
+    _activeSessionId = widget.initialSessionId;
+    _activeSessionTitle = widget.initialTitle;
   }
 
   @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) {
-      _provider?.onAppResumed();
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final account = context.watch<AccountService>();
+
+    if (!_triedAutoReconnect && account.isLoggedIn && account.activeClient == null) {
+      _triedAutoReconnect = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          unawaited(account.tryAutoReconnect());
+        }
+      });
+    }
+
+    final client = account.activeClient;
+    if (client != _boundClient) {
+      _onClientChanged(client);
     }
   }
 
-  void _onProviderUpdate() {
-    final provider = _provider;
+  void _onClientChanged(DshClient? client) {
+    _boundClient = client;
+
+    _sessionsProvider?.dispose();
+    _sessionsProvider = null;
+    _disposeChatProvider();
+
+    if (client == null) {
+      _activeSessionId = null;
+      _activeSessionTitle = null;
+      _draftModelCatalog = null;
+      _draftSelectedModel = null;
+      _draftPermOptions = const [];
+      _draftPermPreset = null;
+      return;
+    }
+
+    _sessionsProvider = SessionsProvider(client: client)..start();
+    unawaited(_loadDraftMetadata(client));
+
+    if (_activeSessionId != null) {
+      _attachChatProvider(client, _activeSessionId!);
+    }
+  }
+
+  Future<void> _loadDraftMetadata(DshClient client) async {
+    try {
+      final catalog = await client.listModels();
+      if (mounted && _boundClient == client) {
+        setState(() {
+          _draftModelCatalog = catalog;
+          _draftSelectedModel ??= catalog.defaultSelection;
+        });
+      }
+    } catch (e) {
+      debugPrint('[ChatPage] draft listModels failed: $e');
+    }
+
+    try {
+      final perms = await client.permissionPresets();
+      if (mounted && _boundClient == client) {
+        setState(() {
+          _draftPermOptions = perms.options;
+          _draftPermPreset ??= perms.defaultPreset;
+        });
+      }
+    } catch (e) {
+      debugPrint('[ChatPage] draft permissionPresets failed: $e');
+    }
+  }
+
+  void _attachChatProvider(DshClient client, String sessionId) {
+    _disposeChatProvider();
+    final provider = ChatProvider(client: client, sessionId: sessionId);
+    provider.addListener(_onChatUpdate);
+    provider.start();
+    _chatProvider = provider;
+  }
+
+  void _disposeChatProvider() {
+    _chatProvider?.removeListener(_onChatUpdate);
+    _chatProvider?.dispose();
+    _chatProvider = null;
+    _lastItemCount = 0;
+  }
+
+  void _onChatUpdate() {
+    final provider = _chatProvider;
     if (provider == null) return;
     if (provider.items.length != _lastItemCount || provider.isRunning) {
       _lastItemCount = provider.items.length;
@@ -85,220 +167,894 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _chatProvider?.onAppResumed();
+      _sessionsProvider?.refresh(silent: true);
+    }
+  }
+
+  @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    _provider?.removeListener(_onProviderUpdate);
-    _provider?.dispose();
+    _disposeChatProvider();
+    _sessionsProvider?.dispose();
     _inputController.dispose();
     _scrollController.dispose();
     _focusNode.dispose();
     super.dispose();
   }
 
+  void _switchToSession(String sessionId, String title) {
+    final client = _boundClient;
+    if (client == null) return;
+    setState(() {
+      _activeSessionId = sessionId;
+      _activeSessionTitle = title;
+      _attachChatProvider(client, sessionId);
+    });
+  }
+
+  Future<void> _startNewBlankSession({String? workspaceId}) async {
+    setState(() {
+      if (workspaceId != null) {
+        _selectedWorkspaceId = workspaceId;
+      }
+      _activeSessionId = null;
+      _activeSessionTitle = null;
+      _disposeChatProvider();
+    });
+  }
+
   Future<void> _sendMessage({PromptMode mode = PromptMode.queue}) async {
-    final provider = _provider;
+    final client = _boundClient;
     final text = _inputController.text.trim();
-    if (provider == null || text.isEmpty || !provider.isConnected) return;
+    if (client == null || text.isEmpty) return;
 
     _inputController.clear();
     _focusNode.requestFocus();
-    try {
-      await provider.sendMessage(text, mode: mode);
-    } catch (_) {
-      // 错误信息由 ChatProvider 记录并在横幅展示
-    }
-  }
 
-  Future<void> _createAndOpenSession() async {
-    final client = _client;
-    if (client == null) return;
+    var chatProvider = _chatProvider;
+    if (chatProvider == null) {
+      try {
+        final created = await (_sessionsProvider?.createSession(
+              workspaceId: _selectedWorkspaceId,
+            ) ??
+            client.createSession(workspaceId: _selectedWorkspaceId));
+        if (!mounted) return;
+
+        final newProvider =
+            ChatProvider(client: client, sessionId: created.sessionId);
+        newProvider.addListener(_onChatUpdate);
+        newProvider.start();
+
+        if (_draftSelectedModel != null) {
+          unawaited(
+            newProvider.selectModel(
+              provider: _draftSelectedModel!.provider,
+              model: _draftSelectedModel!.model,
+              reasoningEffort: _draftSelectedModel!.reasoningEffort,
+            ),
+          );
+        }
+        if (_draftPermPreset != null) {
+          unawaited(newProvider.selectPermissionPreset(_draftPermPreset!));
+        }
+
+        setState(() {
+          _activeSessionId = created.sessionId;
+          _activeSessionTitle = '新会话';
+          _chatProvider = newProvider;
+        });
+        chatProvider = newProvider;
+      } catch (e) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('创建会话失败: $e')),
+          );
+        }
+        return;
+      }
+    }
+
     try {
-      final created = await client.createSession();
-      if (!mounted) return;
-      context.pushReplacement(
-        '/chat/${widget.hostId}/${created.sessionId}',
-        extra: {
-          'hostName': widget.hostName,
-          'title': '新对话',
-        },
-      );
-    } catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('新建对话失败: $e')),
-      );
+      await chatProvider.sendMessage(text, mode: mode);
+    } catch (_) {
+      // 错误已由 ChatProvider 记录
     }
   }
 
   void _openModelPicker() {
-    final chatProvider = _provider;
-    if (chatProvider == null) return;
+    final client = _boundClient;
+    if (client == null) {
+      context.push('/settings?tab=0');
+      return;
+    }
+
+    final chatProvider = _chatProvider;
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
       builder: (_) => ModelPickerSheet(
-        catalog: chatProvider.modelCatalog,
-        currentSelection: chatProvider.selectedModel,
+        catalog: chatProvider?.modelCatalog ?? _draftModelCatalog,
+        currentSelection: chatProvider?.selectedModel ?? _draftSelectedModel,
         onRefresh: () async {
-          await chatProvider.loadMetadata();
-          return chatProvider.modelCatalog;
+          if (chatProvider != null) {
+            await chatProvider.loadMetadata();
+            return chatProvider.modelCatalog;
+          }
+          await _loadDraftMetadata(client);
+          return _draftModelCatalog;
         },
         onSelect: ({
           required String provider,
           required String model,
           String? reasoningEffort,
-        }) =>
-            chatProvider.selectModel(
-          provider: provider,
-          model: model,
-          reasoningEffort: reasoningEffort,
-        ),
+        }) async {
+          if (chatProvider != null) {
+            await chatProvider.selectModel(
+              provider: provider,
+              model: model,
+              reasoningEffort: reasoningEffort,
+            );
+          } else {
+            setState(() {
+              _draftSelectedModel = ModelSelection(
+                provider: provider,
+                model: model,
+                reasoningEffort: reasoningEffort,
+              );
+            });
+          }
+        },
       ),
     );
   }
 
   void _openPermissionPicker() {
-    final provider = _provider;
-    if (provider == null) return;
+    final client = _boundClient;
+    if (client == null) {
+      context.push('/settings?tab=0');
+      return;
+    }
+
+    final chatProvider = _chatProvider;
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
       builder: (_) => PermissionPickerSheet(
-        options: provider.permissionOptions,
-        currentPreset: provider.permissionPreset,
-        onSelect: provider.selectPermissionPreset,
+        options: chatProvider?.permissionOptions ?? _draftPermOptions,
+        currentPreset: chatProvider?.permissionPreset ?? _draftPermPreset,
+        onSelect: (preset) async {
+          if (chatProvider != null) {
+            await chatProvider.selectPermissionPreset(preset);
+          } else {
+            setState(() => _draftPermPreset = preset);
+          }
+        },
       ),
     );
+  }
+
+  void _openWorkspacePicker() {
+    final sessions = _sessionsProvider;
+    if (sessions == null) return;
+    final workspaces = sessions.workspaces;
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: DshColors.bgBase,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 14, 16, 18),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Text(
+                '选择工作区',
+                style: TextStyle(
+                  color: DshColors.textPrimary,
+                  fontSize: 16,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              const SizedBox(height: 10),
+              ListTile(
+                leading: const Icon(Icons.folder_open_outlined),
+                title: const Text('默认工作区'),
+                trailing: _selectedWorkspaceId == null
+                    ? const Icon(Icons.check_rounded, color: DshColors.accent)
+                    : null,
+                onTap: () {
+                  setState(() => _selectedWorkspaceId = null);
+                  Navigator.of(ctx).pop();
+                },
+              ),
+              for (final ws in workspaces)
+                ListTile(
+                  leading: const Icon(Icons.folder_outlined),
+                  title: Text(ws.title.isNotEmpty ? ws.title : ws.path),
+                  subtitle: Text(
+                    ws.path,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 11),
+                  ),
+                  trailing: _selectedWorkspaceId == ws.workspaceId
+                      ? const Icon(Icons.check_rounded, color: DshColors.accent)
+                      : null,
+                  onTap: () {
+                    setState(() => _selectedWorkspaceId = ws.workspaceId);
+                    Navigator.of(ctx).pop();
+                  },
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  String _currentWorkspaceLabel() {
+    final id = _selectedWorkspaceId;
+    final workspaces = _sessionsProvider?.workspaces ?? const <Workspace>[];
+    if (id != null) {
+      for (final ws in workspaces) {
+        if (ws.workspaceId == id) {
+          return ws.title.isNotEmpty ? ws.title : ws.path;
+        }
+      }
+    }
+    return '默认工作区';
   }
 
   @override
   Widget build(BuildContext context) {
-    final provider = _provider;
-    final client = _client;
-    if (provider == null || client == null) {
-      return Scaffold(
-        appBar: AppBar(title: Text(widget.hostName)),
-        body: const Center(
-          child: Text(
-            '未检测到活动主机连接，请返回主机列表重新连接。',
-            style: TextStyle(color: DshColors.textSecondary),
-          ),
-        ),
-      );
-    }
+    final account = context.watch<AccountService>();
+    final chatProvider = _chatProvider;
 
-    return ChangeNotifierProvider<ChatProvider>.value(
-      value: provider,
-      child: Scaffold(
-        backgroundColor: DshColors.bgBase,
-        drawer: SessionDrawer(
-          client: client,
-          hostName: widget.hostName,
-          currentSessionId: widget.sessionId,
-          onSelectSession: (sessionId, title) {
-            context.pushReplacement(
-              '/chat/${widget.hostId}/$sessionId',
-              extra: {
-                'hostName': widget.hostName,
-                'title': title,
-              },
-            );
-          },
-          onCreateSession: _createAndOpenSession,
-          onSwitchHost: () => context.go('/hosts'),
-        ),
-        appBar: _buildAppBar(),
-        body: Column(
-          children: [
-            const _ConnectionBanner(),
-            const _TodoBarWrapper(),
-            const _ApprovalStack(),
-            const _QuestionStack(),
-            Expanded(
-              child: _MessageList(scrollController: _scrollController),
-            ),
-            _InputIsland(
-              controller: _inputController,
-              focusNode: _focusNode,
-              onSendQueue: () => unawaited(_sendMessage(mode: PromptMode.queue)),
-              onSendSteer: () => unawaited(_sendMessage(mode: PromptMode.steer)),
-              onOpenModelPicker: _openModelPicker,
-              onOpenPermissionPicker: _openPermissionPicker,
-            ),
-          ],
-        ),
+    return Scaffold(
+      backgroundColor: DshColors.bgBase,
+      drawer: SessionDrawer(
+        sessionsProvider: _sessionsProvider,
+        currentUser: account.currentUser,
+        connectedHost: account.connectedHost,
+        currentSessionId: _activeSessionId,
+        onSelectSession: _switchToSession,
+        onCreateSession: _startNewBlankSession,
+        onOpenRemoteSettings: () => context.push('/settings?tab=0'),
+        onOpenModelSettings: () => context.push('/settings?tab=1'),
+        onOpenArchivedSessions: () => context.push('/settings?tab=2'),
+        onOpenGeneralSettings: () => context.push('/settings?tab=3'),
       ),
+      appBar: AppBar(
+        backgroundColor: DshColors.bgBase,
+        title: _buildAppBarTitle(account, chatProvider),
+        actions: [
+          IconButton(
+            onPressed: () => _startNewBlankSession(),
+            icon: const Icon(
+              Icons.add_comment_outlined,
+              color: DshColors.textSecondary,
+              size: 20,
+            ),
+            tooltip: '新会话',
+          ),
+          IconButton(
+            onPressed: () => context.push('/settings?tab=0'),
+            icon: const Icon(
+              Icons.tune_rounded,
+              color: DshColors.textSecondary,
+              size: 20,
+            ),
+            tooltip: '设置与主机',
+          ),
+        ],
+      ),
+      body: chatProvider == null
+          ? _buildIdleBody(account)
+          : ChangeNotifierProvider<ChatProvider>.value(
+              value: chatProvider,
+              child: Column(
+                children: [
+                  const _ConnectionBanner(),
+                  const _TodoBarWrapper(),
+                  const _ApprovalStack(),
+                  const _QuestionStack(),
+                  Expanded(
+                    child: _MessageList(
+                      scrollController: _scrollController,
+                      emptyPlaceholder: _buildHeroCenter(account),
+                    ),
+                  ),
+                  _buildComposerArea(chatProvider),
+                ],
+              ),
+            ),
     );
   }
 
-  AppBar _buildAppBar() {
-    return AppBar(
-      backgroundColor: DshColors.bgSurface,
-      elevation: 0,
-      title: Consumer<ChatProvider>(
-        builder: (_, provider, _) {
-          final sessionTitle = provider.title != '新对话'
-              ? provider.title
-              : (widget.initialTitle ?? widget.hostName);
+  Widget _buildAppBarTitle(AccountService account, ChatProvider? chatProvider) {
+    if (chatProvider != null) {
+      return ListenableBuilder(
+        listenable: chatProvider,
+        builder: (_, _) {
+          final title = chatProvider.title != '新对话'
+              ? chatProvider.title
+              : (_activeSessionTitle ?? '新会话');
           return Row(
             children: [
-              _StatusDot(state: provider.connectionState),
+              _StatusDot(state: chatProvider.connectionState),
               const SizedBox(width: 8),
               Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      sessionTitle,
-                      style: const TextStyle(
-                        color: DshColors.textPrimary,
-                        fontSize: 15,
-                        fontWeight: FontWeight.w600,
-                      ),
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    Text(
-                      widget.hostName,
-                      style: const TextStyle(
-                        color: DshColors.textTertiary,
-                        fontSize: 11,
-                      ),
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ],
+                child: Text(
+                  title,
+                  style: const TextStyle(
+                    color: DshColors.textPrimary,
+                    fontSize: 15,
+                    fontWeight: FontWeight.w600,
+                  ),
+                  overflow: TextOverflow.ellipsis,
                 ),
               ),
             ],
           );
         },
-      ),
-      actions: [
-        Consumer<ChatProvider>(
-          builder: (_, provider, _) => provider.isRunning
-              ? const Padding(
-                  padding: EdgeInsets.symmetric(horizontal: 6),
-                  child: SizedBox(
-                    width: 16,
-                    height: 16,
-                    child: CircularProgressIndicator(
-                      strokeWidth: 2,
-                      valueColor: AlwaysStoppedAnimation<Color>(DshColors.accent),
-                    ),
-                  ),
-                )
-              : const SizedBox.shrink(),
-        ),
-        IconButton(
-          onPressed: _createAndOpenSession,
-          icon: const Icon(
-            Icons.add_comment_outlined,
-            color: DshColors.textSecondary,
+      );
+    }
+
+    final host = account.connectedHost;
+    return Row(
+      children: [
+        Container(
+          width: 7,
+          height: 7,
+          decoration: BoxDecoration(
+            color: host != null ? DshColors.toolSuccess : DshColors.textTertiary,
+            shape: BoxShape.circle,
           ),
-          tooltip: '新建对话',
+        ),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Text(
+            host?.name ??
+                (account.isAutoConnecting ? '正在重连桌面端…' : 'DeepSeek Harness'),
+            style: const TextStyle(
+              color: DshColors.textPrimary,
+              fontSize: 15,
+              fontWeight: FontWeight.w600,
+            ),
+            overflow: TextOverflow.ellipsis,
+          ),
         ),
       ],
+    );
+  }
+
+  Widget _buildIdleBody(AccountService account) {
+    return Column(
+      children: [
+        Expanded(
+          child: Center(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.symmetric(horizontal: 24),
+              child: _buildHeroCenter(account),
+            ),
+          ),
+        ),
+        _buildComposerArea(null),
+      ],
+    );
+  }
+
+  Widget _buildHeroCenter(AccountService account) {
+    final connected = account.activeClient != null;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const DshBrandMark(size: 32, color: DshColors.textPrimary),
+            const SizedBox(width: 10),
+            const Text(
+              '探索未至之境',
+              style: TextStyle(
+                color: DshColors.textPrimary,
+                fontSize: 22,
+                fontWeight: FontWeight.w600,
+                letterSpacing: -0.3,
+              ),
+            ),
+            const SizedBox(width: 8),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+              decoration: BoxDecoration(
+                color: DshColors.accentSoft,
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: const Text(
+                '预览版',
+                style: TextStyle(
+                  color: DshColors.accent,
+                  fontSize: 11,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+          ],
+        ),
+        if (!connected) ...[
+          const SizedBox(height: 18),
+          Text(
+            account.isAutoConnecting
+                ? '正在自动连接上次的 Windows 桌面端…'
+                : '尚未连接桌面端 DSH，前往配对或选择主机开始使用',
+            textAlign: TextAlign.center,
+            style: const TextStyle(
+              color: DshColors.textSecondary,
+              fontSize: 13,
+            ),
+          ),
+          const SizedBox(height: 14),
+          Wrap(
+            spacing: 10,
+            runSpacing: 8,
+            alignment: WrapAlignment.center,
+            children: [
+              OutlinedButton.icon(
+                onPressed: () => context.push('/qr-pairing'),
+                icon: const Icon(Icons.qr_code_scanner_rounded, size: 17),
+                label: const Text('扫码配对电脑', style: TextStyle(fontSize: 13)),
+              ),
+              OutlinedButton.icon(
+                onPressed: () => context.push('/settings?tab=0'),
+                icon: const Icon(Icons.desktop_windows_outlined, size: 17),
+                label: const Text('设置中连接主机', style: TextStyle(fontSize: 13)),
+              ),
+            ],
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildComposerArea(ChatProvider? chatProvider) {
+    if (chatProvider == null) {
+      return _ComposerIsland(
+        controller: _inputController,
+        focusNode: _focusNode,
+        isConnected: _boundClient != null,
+        isRunning: false,
+        isSending: false,
+        selectedModel: _draftSelectedModel,
+        permissionPreset: _draftPermPreset,
+        workspaceLabel: _currentWorkspaceLabel(),
+        inbox: const [],
+        onTapWorkspace: _boundClient != null ? _openWorkspacePicker : null,
+        onOpenModelPicker: _openModelPicker,
+        onOpenPermissionPicker: _openPermissionPicker,
+        onSendQueue: () => unawaited(_sendMessage(mode: PromptMode.queue)),
+        onSendSteer: () => unawaited(_sendMessage(mode: PromptMode.steer)),
+        onCancel: null,
+      );
+    }
+
+    return Consumer<ChatProvider>(
+      builder: (_, provider, _) => _ComposerIsland(
+        controller: _inputController,
+        focusNode: _focusNode,
+        isConnected: provider.isConnected,
+        isRunning: provider.isRunning,
+        isSending: provider.isSending,
+        selectedModel: provider.selectedModel,
+        permissionPreset: provider.permissionPreset,
+        workspaceLabel: _currentWorkspaceLabel(),
+        inbox: provider.inbox,
+        onTapWorkspace: _openWorkspacePicker,
+        onOpenModelPicker: _openModelPicker,
+        onOpenPermissionPicker: _openPermissionPicker,
+        onSendQueue: () => unawaited(_sendMessage(mode: PromptMode.queue)),
+        onSendSteer: () => unawaited(_sendMessage(mode: PromptMode.steer)),
+        onCancel: provider.cancelRun,
+      ),
+    );
+  }
+}
+
+class _ComposerIsland extends StatelessWidget {
+  final TextEditingController controller;
+  final FocusNode focusNode;
+  final bool isConnected;
+  final bool isRunning;
+  final bool isSending;
+  final ModelSelection? selectedModel;
+  final String? permissionPreset;
+  final String workspaceLabel;
+  final List<QueuedPrompt> inbox;
+  final VoidCallback? onTapWorkspace;
+  final VoidCallback onOpenModelPicker;
+  final VoidCallback onOpenPermissionPicker;
+  final VoidCallback onSendQueue;
+  final VoidCallback onSendSteer;
+  final VoidCallback? onCancel;
+
+  const _ComposerIsland({
+    required this.controller,
+    required this.focusNode,
+    required this.isConnected,
+    required this.isRunning,
+    required this.isSending,
+    required this.selectedModel,
+    required this.permissionPreset,
+    required this.workspaceLabel,
+    required this.inbox,
+    required this.onTapWorkspace,
+    required this.onOpenModelPicker,
+    required this.onOpenPermissionPicker,
+    required this.onSendQueue,
+    required this.onSendSteer,
+    required this.onCancel,
+  });
+
+  String _permissionLabel(String? preset) {
+    return switch (preset) {
+      'read-only' => '只读模式',
+      'workspace-write' => '工作区可写',
+      'auto' => '智能自动',
+      'danger-full-access' => '完全权限',
+      null || '' => '权限模式',
+      _ => preset,
+    };
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final canSend = isConnected && !isSending;
+    final effort = selectedModel?.reasoningEffort;
+    final isDeepThinking = effort != null && effort.isNotEmpty && effort != 'off';
+    final modelText = selectedModel?.model ?? '选择模型';
+
+    return Padding(
+      padding: EdgeInsets.fromLTRB(
+        14,
+        4,
+        14,
+        10 + MediaQuery.of(context).padding.bottom,
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (inbox.isNotEmpty)
+            Container(
+              margin: const EdgeInsets.only(bottom: 8),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+              decoration: BoxDecoration(
+                color: DshColors.bgElevated,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: DshColors.border),
+              ),
+              child: Row(
+                children: [
+                  const Icon(
+                    Icons.schedule_send_rounded,
+                    size: 14,
+                    color: DshColors.toolRunning,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      '排队中 (${inbox.length})：${inbox.first.text}',
+                      style: const TextStyle(
+                        color: DshColors.textSecondary,
+                        fontSize: 12,
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          // 顶部工作区 & 模式行（复刻桌面端输入框上方）
+          Padding(
+            padding: const EdgeInsets.fromLTRB(4, 0, 4, 8),
+            child: Row(
+              children: [
+                InkWell(
+                  borderRadius: BorderRadius.circular(8),
+                  onTap: onTapWorkspace,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 6,
+                      vertical: 4,
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(
+                          Icons.folder_outlined,
+                          size: 15,
+                          color: DshColors.textPrimary,
+                        ),
+                        const SizedBox(width: 5),
+                        ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 150),
+                          child: Text(
+                            workspaceLabel,
+                            style: const TextStyle(
+                              color: DshColors.textPrimary,
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w500,
+                            ),
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        if (onTapWorkspace != null) ...[
+                          const SizedBox(width: 2),
+                          const Icon(
+                            Icons.keyboard_arrow_down_rounded,
+                            size: 15,
+                            color: DshColors.textSecondary,
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                const Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      Icons.lightbulb_outline_rounded,
+                      size: 14,
+                      color: DshColors.textSecondary,
+                    ),
+                    SizedBox(width: 4),
+                    Text(
+                      '创造模式',
+                      style: TextStyle(
+                        color: DshColors.textSecondary,
+                        fontSize: 12.5,
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          // 悬浮纯白圆角输入岛
+          Container(
+            decoration: BoxDecoration(
+              color: DshColors.bgBase,
+              borderRadius: BorderRadius.circular(20),
+              border: Border.all(color: DshColors.border),
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: 0.05),
+                  blurRadius: 14,
+                  offset: const Offset(0, 4),
+                ),
+              ],
+            ),
+            padding: const EdgeInsets.fromLTRB(14, 6, 10, 10),
+            child: Column(
+              children: [
+                TextField(
+                  controller: controller,
+                  focusNode: focusNode,
+                  enabled: canSend,
+                  maxLines: 5,
+                  minLines: 1,
+                  style: const TextStyle(
+                    color: DshColors.textPrimary,
+                    fontSize: 14,
+                  ),
+                  decoration: InputDecoration(
+                    filled: false,
+                    border: InputBorder.none,
+                    enabledBorder: InputBorder.none,
+                    focusedBorder: InputBorder.none,
+                    disabledBorder: InputBorder.none,
+                    hintText: isRunning
+                        ? '输入内容以排队，或点插话立即执行…'
+                        : (canSend
+                            ? '描述你想要构建的内容，/ 调用指令，@ 文件或对话'
+                            : '请先在设置中连接桌面端主机…'),
+                    hintStyle: const TextStyle(
+                      color: DshColors.textTertiary,
+                      fontSize: 13.5,
+                    ),
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: 2,
+                      vertical: 8,
+                    ),
+                  ),
+                  textInputAction: TextInputAction.newline,
+                ),
+                const SizedBox(height: 6),
+                Row(
+                  children: [
+                    Expanded(
+                      child: SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        child: Row(
+                          children: [
+                            InkWell(
+                              borderRadius: BorderRadius.circular(14),
+                              onTap: () => context.push('/settings?tab=1'),
+                              child: const Padding(
+                                padding: EdgeInsets.all(6),
+                                child: Icon(
+                                  Icons.add_rounded,
+                                  size: 19,
+                                  color: DshColors.textSecondary,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 4),
+                            InkWell(
+                              borderRadius: BorderRadius.circular(14),
+                              onTap: onOpenPermissionPicker,
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                  vertical: 5,
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    const Icon(
+                                      Icons.verified_user_outlined,
+                                      size: 14,
+                                      color: DshColors.textSecondary,
+                                    ),
+                                    const SizedBox(width: 4),
+                                    Text(
+                                      _permissionLabel(permissionPreset),
+                                      style: const TextStyle(
+                                        color: DshColors.textPrimary,
+                                        fontSize: 12,
+                                      ),
+                                    ),
+                                    const Icon(
+                                      Icons.keyboard_arrow_down_rounded,
+                                      size: 14,
+                                      color: DshColors.textTertiary,
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            InkWell(
+                              borderRadius: BorderRadius.circular(14),
+                              onTap: onOpenModelPicker,
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 9,
+                                  vertical: 4,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: isDeepThinking
+                                      ? DshColors.deepOrangeSoft
+                                      : DshColors.bgElevated,
+                                  borderRadius: BorderRadius.circular(14),
+                                  border: Border.all(
+                                    color: isDeepThinking
+                                        ? DshColors.deepOrangeBorder
+                                        : DshColors.border,
+                                  ),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Container(
+                                      width: 6,
+                                      height: 6,
+                                      decoration: BoxDecoration(
+                                        color: isDeepThinking
+                                            ? DshColors.deepOrange
+                                            : DshColors.textTertiary,
+                                        shape: BoxShape.circle,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 5),
+                                    Text(
+                                      isDeepThinking
+                                          ? '深度模式 ($effort)'
+                                          : '深度模式',
+                                      style: TextStyle(
+                                        color: isDeepThinking
+                                            ? DshColors.deepOrange
+                                            : DshColors.textSecondary,
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w500,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    // 右侧模型名称下拉
+                    InkWell(
+                      borderRadius: BorderRadius.circular(12),
+                      onTap: onOpenModelPicker,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 6,
+                          vertical: 5,
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            ConstrainedBox(
+                              constraints: const BoxConstraints(maxWidth: 112),
+                              child: Text(
+                                modelText,
+                                style: const TextStyle(
+                                  color: DshColors.textSecondary,
+                                  fontSize: 12,
+                                ),
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                            const Icon(
+                              Icons.keyboard_arrow_down_rounded,
+                              size: 14,
+                              color: DshColors.textTertiary,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    if (isRunning) ...[
+                      const SizedBox(width: 4),
+                      _SteerButton(
+                        canSend: canSend,
+                        controller: controller,
+                        onTap: onSendSteer,
+                      ),
+                      const SizedBox(width: 4),
+                      IconButton.filled(
+                        onPressed: onCancel,
+                        style: IconButton.styleFrom(
+                          backgroundColor:
+                              DshColors.toolError.withValues(alpha: 0.12),
+                          foregroundColor: DshColors.toolError,
+                          fixedSize: const Size(34, 34),
+                          padding: EdgeInsets.zero,
+                        ),
+                        icon: const Icon(Icons.stop_rounded, size: 17),
+                        tooltip: '停止执行',
+                      ),
+                    ],
+                    const SizedBox(width: 6),
+                    _SendButton(
+                      canSend: canSend,
+                      onSend: onSendQueue,
+                      controller: controller,
+                      isQueueMode: isRunning,
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -317,11 +1073,11 @@ class _ConnectionBanner extends StatelessWidget {
         }
 
         final (label, color, showSpinner) = switch (state) {
-          DshConnectionState.connecting => ('正在连接会话…', DshColors.toolRunning, true),
+          DshConnectionState.connecting => ('正在同步会话…', DshColors.toolRunning, true),
           DshConnectionState.reconnecting =>
-            ('连接中断，正在重连同步…', DshColors.toolRunning, true),
+            ('连接波动，正在重连同步…', DshColors.toolRunning, true),
           DshConnectionState.unauthorized =>
-            ('登录凭据已失效，请重新登录', DshColors.toolError, false),
+            ('凭据已失效，请在设置中重新登录', DshColors.toolError, false),
           DshConnectionState.closed => ('连接已关闭', DshColors.textSecondary, false),
           _ => error != null
               ? (error, DshColors.toolError, false)
@@ -332,8 +1088,8 @@ class _ConnectionBanner extends StatelessWidget {
 
         return Container(
           width: double.infinity,
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-          color: color.withValues(alpha: 0.12),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 7),
+          color: color.withValues(alpha: 0.08),
           child: Row(
             children: [
               if (showSpinner)
@@ -360,7 +1116,7 @@ class _ConnectionBanner extends StatelessWidget {
                   style: TextButton.styleFrom(
                     foregroundColor: DshColors.accent,
                     padding: const EdgeInsets.symmetric(horizontal: 8),
-                    minimumSize: const Size(0, 28),
+                    minimumSize: const Size(0, 26),
                     tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                   ),
                   child: const Text('重连', style: TextStyle(fontSize: 12)),
@@ -477,8 +1233,12 @@ List<_RenderEntry> _groupChatItems(List<ChatItem> items) {
 
 class _MessageList extends StatelessWidget {
   final ScrollController scrollController;
+  final Widget emptyPlaceholder;
 
-  const _MessageList({required this.scrollController});
+  const _MessageList({
+    required this.scrollController,
+    required this.emptyPlaceholder,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -492,21 +1252,10 @@ class _MessageList extends StatelessWidget {
         }
 
         if (items.isEmpty) {
-          return const Center(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(
-                  Icons.chat_bubble_outline,
-                  color: DshColors.textTertiary,
-                  size: 48,
-                ),
-                SizedBox(height: 12),
-                Text(
-                  '发送消息开始控制桌面端 DSH',
-                  style: TextStyle(color: DshColors.textTertiary, fontSize: 14),
-                ),
-              ],
+          return Center(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.symmetric(horizontal: 24),
+              child: emptyPlaceholder,
             ),
           );
         }
@@ -589,43 +1338,30 @@ class _UserBubble extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.only(bottom: 12),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.end,
-        children: [
-          const Padding(
-            padding: EdgeInsets.only(bottom: 4),
-            child: Text(
-              '你',
-              style: TextStyle(
-                color: DshColors.accent,
-                fontSize: 11,
-                fontWeight: FontWeight.w500,
-              ),
+      padding: const EdgeInsets.only(bottom: 14),
+      child: Align(
+        alignment: Alignment.centerRight,
+        child: Container(
+          constraints: BoxConstraints(
+            maxWidth: MediaQuery.of(context).size.width * 0.80,
+          ),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+          decoration: BoxDecoration(
+            color: DshColors.accentSoft,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(
+              color: DshColors.accent.withValues(alpha: 0.22),
             ),
           ),
-          Container(
-            constraints: BoxConstraints(
-              maxWidth: MediaQuery.of(context).size.width * 0.80,
-            ),
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-            decoration: BoxDecoration(
-              color: DshColors.accent.withValues(alpha: 0.15),
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(
-                color: DshColors.accent.withValues(alpha: 0.3),
-              ),
-            ),
-            child: SelectableText(
-              item.text,
-              style: const TextStyle(
-                color: DshColors.textPrimary,
-                fontSize: 14,
-                height: 1.5,
-              ),
+          child: SelectableText(
+            item.text,
+            style: const TextStyle(
+              color: DshColors.textPrimary,
+              fontSize: 14,
+              height: 1.5,
             ),
           ),
-        ],
+        ),
       ),
     );
   }
@@ -643,17 +1379,19 @@ class _AssistantBubble extends StatelessWidget {
     }
 
     return Padding(
-      padding: const EdgeInsets.only(bottom: 14),
+      padding: const EdgeInsets.only(bottom: 16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
+              const DshBrandMark(size: 16, color: DshColors.textPrimary),
+              const SizedBox(width: 6),
               const Text(
-                'DSH',
+                'DeepSeek Harness',
                 style: TextStyle(
                   color: DshColors.textSecondary,
-                  fontSize: 11,
+                  fontSize: 11.5,
                   fontWeight: FontWeight.w600,
                 ),
               ),
@@ -663,7 +1401,7 @@ class _AssistantBubble extends StatelessWidget {
                   item.model!,
                   style: const TextStyle(
                     color: DshColors.textTertiary,
-                    fontSize: 10,
+                    fontSize: 10.5,
                     fontFamily: 'monospace',
                   ),
                 ),
@@ -672,13 +1410,13 @@ class _AssistantBubble extends StatelessWidget {
                 const SizedBox(width: 6),
                 const Text(
                   '正在生成…',
-                  style: TextStyle(color: DshColors.accent, fontSize: 10),
+                  style: TextStyle(color: DshColors.accent, fontSize: 10.5),
                 ),
               ] else if (item.interrupted) ...[
                 const SizedBox(width: 6),
                 const Text(
                   '已中断',
-                  style: TextStyle(color: DshColors.toolWarning, fontSize: 10),
+                  style: TextStyle(color: DshColors.toolWarning, fontSize: 10.5),
                 ),
               ],
               const Spacer(),
@@ -707,61 +1445,50 @@ class _AssistantBubble extends StatelessWidget {
                 ),
             ],
           ),
-          const SizedBox(height: 4),
+          const SizedBox(height: 6),
           if (item.reasoning.isNotEmpty)
             Padding(
-              padding: const EdgeInsets.only(bottom: 6),
+              padding: const EdgeInsets.only(bottom: 8),
               child: _ReasoningBox(reasoning: item.reasoning),
             ),
           if (item.text.isNotEmpty)
-            Container(
-              constraints: BoxConstraints(
-                maxWidth: MediaQuery.of(context).size.width * 0.92,
-              ),
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-              decoration: BoxDecoration(
-                color: DshColors.bgSurface,
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(color: DshColors.border),
-              ),
-              child: MarkdownBody(
-                data: item.text,
-                selectable: true,
-                styleSheet: MarkdownStyleSheet.fromTheme(
-                  Theme.of(context),
-                ).copyWith(
-                  p: const TextStyle(
-                    color: DshColors.textPrimary,
-                    fontSize: 14,
-                    height: 1.55,
-                  ),
-                  h1: const TextStyle(
-                    color: DshColors.textPrimary,
-                    fontSize: 18,
-                    fontWeight: FontWeight.bold,
-                  ),
-                  h2: const TextStyle(
-                    color: DshColors.textPrimary,
-                    fontSize: 16,
-                    fontWeight: FontWeight.bold,
-                  ),
-                  h3: const TextStyle(
-                    color: DshColors.textPrimary,
-                    fontSize: 15,
-                    fontWeight: FontWeight.w600,
-                  ),
-                  code: const TextStyle(
-                    color: DshColors.accentSecondary,
-                    backgroundColor: DshColors.bgElevated,
-                    fontFamily: 'monospace',
-                    fontSize: 12,
-                  ),
-                  codeblockPadding: const EdgeInsets.all(12),
-                  codeblockDecoration: BoxDecoration(
-                    color: DshColors.bgElevated,
-                    borderRadius: BorderRadius.circular(8),
-                    border: Border.all(color: DshColors.border),
-                  ),
+            MarkdownBody(
+              data: item.text,
+              selectable: true,
+              styleSheet: MarkdownStyleSheet.fromTheme(
+                Theme.of(context),
+              ).copyWith(
+                p: const TextStyle(
+                  color: DshColors.textPrimary,
+                  fontSize: 14.5,
+                  height: 1.6,
+                ),
+                h1: const TextStyle(
+                  color: DshColors.textPrimary,
+                  fontSize: 18,
+                  fontWeight: FontWeight.bold,
+                ),
+                h2: const TextStyle(
+                  color: DshColors.textPrimary,
+                  fontSize: 16,
+                  fontWeight: FontWeight.bold,
+                ),
+                h3: const TextStyle(
+                  color: DshColors.textPrimary,
+                  fontSize: 15,
+                  fontWeight: FontWeight.w600,
+                ),
+                code: const TextStyle(
+                  color: DshColors.textPrimary,
+                  backgroundColor: DshColors.bgElevated,
+                  fontFamily: 'monospace',
+                  fontSize: 12.5,
+                ),
+                codeblockPadding: const EdgeInsets.all(12),
+                codeblockDecoration: BoxDecoration(
+                  color: DshColors.bgElevated,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: DshColors.border),
                 ),
               ),
             ),
@@ -831,8 +1558,8 @@ class _ReasoningBoxState extends State<_ReasoningBox> {
               child: SelectableText(
                 widget.reasoning,
                 style: const TextStyle(
-                  color: DshColors.textTertiary,
-                  fontSize: 12,
+                  color: DshColors.textSecondary,
+                  fontSize: 12.5,
                   height: 1.45,
                 ),
               ),
@@ -860,259 +1587,13 @@ class _NoticeBanner extends StatelessWidget {
       margin: const EdgeInsets.only(bottom: 10),
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
       decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.1),
+        color: color.withValues(alpha: 0.08),
         borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: color.withValues(alpha: 0.3)),
+        border: Border.all(color: color.withValues(alpha: 0.25)),
       ),
       child: Text(
         text,
         style: TextStyle(color: color, fontSize: 12),
-      ),
-    );
-  }
-}
-
-class _InputIsland extends StatelessWidget {
-  final TextEditingController controller;
-  final FocusNode focusNode;
-  final VoidCallback onSendQueue;
-  final VoidCallback onSendSteer;
-  final VoidCallback onOpenModelPicker;
-  final VoidCallback onOpenPermissionPicker;
-
-  const _InputIsland({
-    required this.controller,
-    required this.focusNode,
-    required this.onSendQueue,
-    required this.onSendSteer,
-    required this.onOpenModelPicker,
-    required this.onOpenPermissionPicker,
-  });
-
-  String _permissionLabel(String? preset) {
-    return switch (preset) {
-      'read-only' => '只读',
-      'workspace-write' => '工作区可写',
-      'auto' => '智能自动',
-      'danger-full-access' => '完全权限',
-      null || '' => '权限',
-      _ => preset,
-    };
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: EdgeInsets.fromLTRB(
-        12,
-        4,
-        12,
-        10 + MediaQuery.of(context).padding.bottom,
-      ),
-      child: Consumer<ChatProvider>(
-        builder: (_, provider, _) {
-          final canSend = provider.isConnected && !provider.isSending;
-          final selectedModel = provider.selectedModel;
-          final modelLabel = selectedModel == null
-              ? '选择模型'
-              : (selectedModel.reasoningEffort != null &&
-                      selectedModel.reasoningEffort!.isNotEmpty
-                  ? '${selectedModel.model} · ${selectedModel.reasoningEffort}'
-                  : selectedModel.model);
-          final permLabel = _permissionLabel(provider.permissionPreset);
-          final inbox = provider.inbox;
-
-          return Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              if (inbox.isNotEmpty)
-                Container(
-                  margin: const EdgeInsets.only(bottom: 6),
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 6,
-                  ),
-                  decoration: BoxDecoration(
-                    color: DshColors.bgElevated,
-                    borderRadius: BorderRadius.circular(10),
-                    border: Border.all(color: DshColors.border),
-                  ),
-                  child: Row(
-                    children: [
-                      const Icon(
-                        Icons.schedule_send_rounded,
-                        size: 14,
-                        color: DshColors.toolRunning,
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          '排队消息 (${inbox.length})：${inbox.first.text}',
-                          style: const TextStyle(
-                            color: DshColors.textSecondary,
-                            fontSize: 11,
-                          ),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              Container(
-                decoration: BoxDecoration(
-                  color: DshColors.bgSurface,
-                  borderRadius: BorderRadius.circular(18),
-                  border: Border.all(color: DshColors.border),
-                ),
-                padding: const EdgeInsets.fromLTRB(12, 6, 10, 8),
-                child: Column(
-                  children: [
-                    TextField(
-                      controller: controller,
-                      focusNode: focusNode,
-                      enabled: canSend,
-                      maxLines: 5,
-                      minLines: 1,
-                      style: const TextStyle(
-                        color: DshColors.textPrimary,
-                        fontSize: 14,
-                      ),
-                      decoration: InputDecoration(
-                        filled: false,
-                        border: InputBorder.none,
-                        enabledBorder: InputBorder.none,
-                        focusedBorder: InputBorder.none,
-                        hintText: provider.isRunning
-                            ? '输入消息以排队或立即插话…'
-                            : (canSend ? '向桌面端 DSH 发送指令…' : '等待连接…'),
-                        hintStyle: const TextStyle(
-                          color: DshColors.textTertiary,
-                          fontSize: 14,
-                        ),
-                        contentPadding: const EdgeInsets.symmetric(
-                          horizontal: 4,
-                          vertical: 8,
-                        ),
-                      ),
-                      textInputAction: TextInputAction.newline,
-                    ),
-                    const SizedBox(height: 6),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: SingleChildScrollView(
-                            scrollDirection: Axis.horizontal,
-                            child: Row(
-                              children: [
-                                _ToolbarChip(
-                                  icon: Icons.auto_awesome_outlined,
-                                  label: modelLabel,
-                                  onTap: provider.isConnected
-                                      ? onOpenModelPicker
-                                      : null,
-                                ),
-                                const SizedBox(width: 8),
-                                _ToolbarChip(
-                                  icon: Icons.shield_outlined,
-                                  label: permLabel,
-                                  onTap: provider.isConnected
-                                      ? onOpenPermissionPicker
-                                      : null,
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        if (provider.isRunning) ...[
-                          _SteerButton(
-                            canSend: canSend,
-                            controller: controller,
-                            onTap: onSendSteer,
-                          ),
-                          const SizedBox(width: 6),
-                          IconButton.filled(
-                            onPressed: provider.cancelRun,
-                            style: IconButton.styleFrom(
-                              backgroundColor:
-                                  DshColors.toolError.withValues(alpha: 0.18),
-                              foregroundColor: DshColors.toolError,
-                              fixedSize: const Size(36, 36),
-                              padding: EdgeInsets.zero,
-                            ),
-                            icon: const Icon(Icons.stop_rounded, size: 18),
-                            tooltip: '停止执行',
-                          ),
-                          const SizedBox(width: 6),
-                        ],
-                        _SendButton(
-                          canSend: canSend,
-                          onSend: onSendQueue,
-                          controller: controller,
-                          isQueueMode: provider.isRunning,
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          );
-        },
-      ),
-    );
-  }
-}
-
-class _ToolbarChip extends StatelessWidget {
-  final IconData icon;
-  final String label;
-  final VoidCallback? onTap;
-
-  const _ToolbarChip({
-    required this.icon,
-    required this.label,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return InkWell(
-      borderRadius: BorderRadius.circular(20),
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-        decoration: BoxDecoration(
-          color: DshColors.bgElevated,
-          borderRadius: BorderRadius.circular(20),
-          border: Border.all(color: DshColors.border),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(icon, size: 14, color: DshColors.accent),
-            const SizedBox(width: 5),
-            ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 140),
-              child: Text(
-                label,
-                style: const TextStyle(
-                  color: DshColors.textPrimary,
-                  fontSize: 12,
-                ),
-                overflow: TextOverflow.ellipsis,
-              ),
-            ),
-            const SizedBox(width: 2),
-            const Icon(
-              Icons.keyboard_arrow_down_rounded,
-              size: 14,
-              color: DshColors.textTertiary,
-            ),
-          ],
-        ),
       ),
     );
   }
@@ -1138,18 +1619,16 @@ class _SteerButton extends StatelessWidget {
         return Tooltip(
           message: '立即插话',
           child: InkWell(
-            borderRadius: BorderRadius.circular(18),
+            borderRadius: BorderRadius.circular(16),
             onTap: active ? onTap : null,
             child: Container(
-              height: 36,
-              padding: const EdgeInsets.symmetric(horizontal: 10),
+              height: 34,
+              padding: const EdgeInsets.symmetric(horizontal: 9),
               decoration: BoxDecoration(
-                color: active
-                    ? DshColors.toolRunning.withValues(alpha: 0.16)
-                    : DshColors.bgElevated,
-                borderRadius: BorderRadius.circular(18),
+                color: active ? DshColors.deepOrangeSoft : DshColors.bgElevated,
+                borderRadius: BorderRadius.circular(16),
                 border: Border.all(
-                  color: active ? DshColors.toolRunning : DshColors.border,
+                  color: active ? DshColors.deepOrangeBorder : DshColors.border,
                 ),
               ),
               child: Row(
@@ -1157,9 +1636,9 @@ class _SteerButton extends StatelessWidget {
                 children: [
                   Icon(
                     Icons.bolt_rounded,
-                    size: 15,
+                    size: 14,
                     color: active
-                        ? DshColors.toolRunning
+                        ? DshColors.deepOrange
                         : DshColors.textTertiary,
                   ),
                   const SizedBox(width: 2),
@@ -1167,7 +1646,7 @@ class _SteerButton extends StatelessWidget {
                     '插话',
                     style: TextStyle(
                       color: active
-                          ? DshColors.toolRunning
+                          ? DshColors.deepOrange
                           : DshColors.textTertiary,
                       fontSize: 11,
                       fontWeight: FontWeight.w600,
@@ -1208,20 +1687,17 @@ class _SendButton extends StatelessWidget {
           onTap: active ? onSend : null,
           child: AnimatedContainer(
             duration: const Duration(milliseconds: 150),
-            width: 36,
-            height: 36,
+            width: 34,
+            height: 34,
             decoration: BoxDecoration(
-              color: active ? DshColors.accent : DshColors.bgElevated,
+              color: active ? DshColors.accent : DshColors.accentDisabled,
               shape: BoxShape.circle,
-              border: Border.all(
-                color: active ? DshColors.accent : DshColors.border,
-              ),
             ),
             child: Icon(
               isQueueMode
                   ? Icons.playlist_add_rounded
                   : Icons.arrow_upward_rounded,
-              color: active ? Colors.white : DshColors.textTertiary,
+              color: Colors.white,
               size: 18,
             ),
           ),

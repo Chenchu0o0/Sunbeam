@@ -12,7 +12,7 @@ void main() async {
   runApp(
     ChangeNotifierProvider<AccountService>.value(
       value: accountService,
-      child: DshSunlitApp(initialLoggedIn: accountService.isLoggedIn),
+      child: const DshSunlitApp(),
     ),
   );
 }
