@@ -221,7 +221,8 @@ def configure_info_plist(plist_path: Path) -> None:
     with plist_path.open("rb") as f:
         data = plistlib.load(f)
 
-    data["CFBundleDisplayName"] = "DeepSeek Harness"
+    data["CFBundleDisplayName"] = "Dsh Sunlit"
+    data["CADisableMinimumFrameDurationOnPhone"] = True
     data["NSCameraUsageDescription"] = (
         "用于扫描 Windows 桌面端 DSH Remote 插件显示的配对二维码"
     )

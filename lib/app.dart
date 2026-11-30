@@ -1,9 +1,10 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
+import 'data/account_service.dart';
 import 'pages/chat/chat_page.dart';
 import 'pages/onboarding/qr_pairing_page.dart';
 import 'pages/settings/settings_page.dart';
-import 'pages/web/desktop_web_page.dart';
 import 'theme/dsh_theme.dart';
 
 class DshSunlitApp extends StatefulWidget {
@@ -13,12 +14,14 @@ class DshSunlitApp extends StatefulWidget {
   State<DshSunlitApp> createState() => _DshSunlitAppState();
 }
 
-class _DshSunlitAppState extends State<DshSunlitApp> {
+class _DshSunlitAppState extends State<DshSunlitApp>
+    with WidgetsBindingObserver {
   late final GoRouter _router;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _router = GoRouter(
       initialLocation: '/',
       routes: [
@@ -42,18 +45,35 @@ class _DshSunlitAppState extends State<DshSunlitApp> {
         ),
         GoRoute(
           path: '/qr-pairing',
-          builder: (context, state) => const QrPairingPage(),
-        ),
-        GoRoute(
-          path: '/desktop-web',
-          builder: (context, state) => const DesktopWebPage(),
+          builder: (context, state) {
+            final extra = state.extra as Map<String, Object?>?;
+            return QrPairingPage(
+              initialManualCode: extra?['manualCode'] as String?,
+            );
+          },
         ),
       ],
     );
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final account = AccountService.instance;
+    if (state == AppLifecycleState.resumed) {
+      account.setForeground(true);
+      if (account.isLoggedIn && account.activeClient == null) {
+        unawaited(account.tryAutoReconnect());
+      }
+    } else if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.detached) {
+      account.setForeground(false);
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _router.dispose();
     super.dispose();
   }
@@ -61,7 +81,7 @@ class _DshSunlitAppState extends State<DshSunlitApp> {
   @override
   Widget build(BuildContext context) {
     return MaterialApp.router(
-      title: 'DeepSeek Harness',
+      title: 'Dsh Sunlit',
       debugShowCheckedModeBanner: false,
       theme: DshTheme.lightTheme,
       routerConfig: _router,

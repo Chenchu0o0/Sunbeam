@@ -9,6 +9,7 @@ class SessionDrawer extends StatefulWidget {
   final SessionsProvider? sessionsProvider;
   final RemoteUser? currentUser;
   final RemoteHost? connectedHost;
+  final String? connectedHostName;
   final String? currentSessionId;
   final void Function(String sessionId, String title) onSelectSession;
   final Future<void> Function({String? workspaceId}) onCreateSession;
@@ -16,7 +17,6 @@ class SessionDrawer extends StatefulWidget {
   final VoidCallback onOpenGeneralSettings;
   final VoidCallback onOpenModelSettings;
   final VoidCallback onOpenPluginsSettings;
-  final VoidCallback onOpenDesktopWeb;
   final VoidCallback onOpenArchivedSessions;
 
   const SessionDrawer({
@@ -24,6 +24,7 @@ class SessionDrawer extends StatefulWidget {
     required this.sessionsProvider,
     required this.currentUser,
     required this.connectedHost,
+    this.connectedHostName,
     required this.currentSessionId,
     required this.onSelectSession,
     required this.onCreateSession,
@@ -31,7 +32,6 @@ class SessionDrawer extends StatefulWidget {
     required this.onOpenGeneralSettings,
     required this.onOpenModelSettings,
     required this.onOpenPluginsSettings,
-    required this.onOpenDesktopWeb,
     required this.onOpenArchivedSessions,
   });
 
@@ -95,7 +95,7 @@ class _SessionDrawerState extends State<SessionDrawer> {
     final acc = widget.currentUser?.account;
     if (acc == null || acc.isEmpty) return '设置与登录';
     if (acc.startsWith('dsh-device:')) {
-      return widget.connectedHost?.name ?? '已配对设备';
+      return widget.connectedHostName ?? widget.connectedHost?.name ?? '已配对设备';
     }
     return acc;
   }
@@ -187,14 +187,6 @@ class _SessionDrawerState extends State<SessionDrawer> {
               onTap: () {
                 Navigator.of(context).pop();
                 widget.onOpenModelSettings();
-              },
-            ),
-            _SidebarMenuItem(
-              icon: Icons.language_rounded,
-              label: '桌面端网页版',
-              onTap: () {
-                Navigator.of(context).pop();
-                widget.onOpenDesktopWeb();
               },
             ),
             _SidebarMenuItem(
@@ -301,7 +293,9 @@ class _SessionDrawerState extends State<SessionDrawer> {
                   ConstrainedBox(
                     constraints: const BoxConstraints(maxWidth: 110),
                     child: Text(
-                      widget.connectedHost?.name ?? '未连接',
+                      widget.connectedHostName ??
+                          widget.connectedHost?.name ??
+                          '未连接',
                       style: const TextStyle(
                         color: DshColors.textSecondary,
                         fontSize: 12,

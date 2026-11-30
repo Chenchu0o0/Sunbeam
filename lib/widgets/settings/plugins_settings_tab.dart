@@ -1,6 +1,5 @@
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
-import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 import '../../data/account_service.dart';
 import '../../theme/dsh_colors.dart';
@@ -104,67 +103,6 @@ class _PluginsSettingsTabState extends State<PluginsSettingsTab> {
       child: ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          Container(
-            padding: const EdgeInsets.all(14),
-            decoration: BoxDecoration(
-              color: DshColors.bgBase,
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: DshColors.border),
-            ),
-            child: Row(
-              children: [
-                Container(
-                  width: 38,
-                  height: 38,
-                  decoration: BoxDecoration(
-                    color: DshColors.accentSoft,
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  child: const Icon(
-                    Icons.language_rounded,
-                    color: DshColors.accent,
-                    size: 20,
-                  ),
-                ),
-                const SizedBox(width: 12),
-                const Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        '桌面端网页版（完整插件界面）',
-                        style: TextStyle(
-                          color: DshColors.textPrimary,
-                          fontSize: 14,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                      SizedBox(height: 2),
-                      Text(
-                        '通过加密隧道直接在手机打开桌面端 Web 界面及所有插件面板',
-                        style: TextStyle(
-                          color: DshColors.textSecondary,
-                          fontSize: 12,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(width: 8),
-                FilledButton(
-                  onPressed: () => context.push('/desktop-web'),
-                  style: FilledButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 14,
-                      vertical: 8,
-                    ),
-                  ),
-                  child: const Text('打开', style: TextStyle(fontSize: 12.5)),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 16),
           Row(
             children: [
               const Expanded(

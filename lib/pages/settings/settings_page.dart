@@ -336,7 +336,9 @@ class _AccountOverviewTab extends StatelessWidget {
               ),
               const SizedBox(height: 10),
               Text(
-                host != null ? '主机：${host.name} (${host.platform})' : '未连接任何主机',
+                host != null
+                    ? '主机：${account.displayNameForHost(host)} (${host.platform})'
+                    : '未连接任何主机',
                 style: const TextStyle(
                   color: DshColors.textPrimary,
                   fontSize: 14,

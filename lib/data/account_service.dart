@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:dsh_remote/dsh_remote.dart';
 import 'package:flutter/foundation.dart';
@@ -8,6 +9,8 @@ class AccountService extends ChangeNotifier {
   static final AccountService _instance = AccountService._internal();
   static const String _serverUrlKey = 'dsh_sunlit.v1.server_url';
   static const String _lastHostIdKey = 'dsh_sunlit.v1.last_host_id';
+  static const String _hostAliasesKey = 'dsh_sunlit.v1.host_aliases';
+  static const String _hiddenHostIdsKey = 'dsh_sunlit.v1.hidden_host_ids';
   static const List<int> _backoffSeconds = [2, 4, 8, 15];
 
   SecretStore _secretStore = KeychainSecretStore();
@@ -18,6 +21,10 @@ class AccountService extends ChangeNotifier {
   RemoteHost? _lastDesiredHost;
   DshClient? _activeClient;
   RemoteConnectionState? _connectionState;
+
+  String? _preferredHostId;
+  Map<String, String> _hostAliases = <String, String>{};
+  Set<String> _hiddenHostIds = <String>{};
 
   bool _isAutoConnecting = false;
   bool _manualDisconnect = false;
@@ -58,6 +65,20 @@ class AccountService extends ChangeNotifier {
   RemoteConnectionState? get connectionState => _connectionState;
   bool get isAutoConnecting => _isAutoConnecting;
   String get serverUrl => account.serverUrl.toString();
+  String? get preferredHostId => _preferredHostId;
+
+  String? aliasForHost(String hostId) => _hostAliases[hostId];
+
+  bool isHostHidden(String hostId) => _hiddenHostIds.contains(hostId);
+
+  String displayNameForHost(RemoteHost host) {
+    final alias = _hostAliases[host.id];
+    if (alias != null && alias.trim().isNotEmpty) {
+      return alias.trim();
+    }
+    final name = host.name.trim();
+    return name.isEmpty ? '未命名主机' : name;
+  }
 
   Future<void> initialize({
     String? serverUrl,
@@ -68,8 +89,62 @@ class AccountService extends ChangeNotifier {
     } else {
       _startConnectivityListener();
     }
+    await _loadHostPreferences();
     final savedUrl = serverUrl ?? await _secretStore.read(_serverUrlKey);
     await _initAccount(savedUrl);
+  }
+
+  Future<void> _loadHostPreferences() async {
+    _preferredHostId = await _secretStore.read(_lastHostIdKey);
+
+    try {
+      final rawAliases = await _secretStore.read(_hostAliasesKey);
+      if (rawAliases != null && rawAliases.isNotEmpty) {
+        final decoded = jsonDecode(rawAliases);
+        if (decoded is Map) {
+          _hostAliases = {
+            for (final entry in decoded.entries)
+              if (entry.key is String &&
+                  entry.value is String &&
+                  (entry.value as String).trim().isNotEmpty)
+                entry.key as String: (entry.value as String).trim(),
+          };
+        }
+      }
+    } catch (e) {
+      debugPrint('[AccountService] failed to load host aliases: $e');
+    }
+
+    try {
+      final rawHidden = await _secretStore.read(_hiddenHostIdsKey);
+      if (rawHidden != null && rawHidden.isNotEmpty) {
+        final decoded = jsonDecode(rawHidden);
+        if (decoded is List) {
+          _hiddenHostIds = decoded.whereType<String>().toSet();
+        }
+      }
+    } catch (e) {
+      debugPrint('[AccountService] failed to load hidden hosts: $e');
+    }
+  }
+
+  Future<void> _persistHostAliases() async {
+    if (_hostAliases.isEmpty) {
+      await _secretStore.delete(_hostAliasesKey);
+    } else {
+      await _secretStore.write(_hostAliasesKey, jsonEncode(_hostAliases));
+    }
+  }
+
+  Future<void> _persistHiddenHostIds() async {
+    if (_hiddenHostIds.isEmpty) {
+      await _secretStore.delete(_hiddenHostIdsKey);
+    } else {
+      await _secretStore.write(
+        _hiddenHostIdsKey,
+        jsonEncode(_hiddenHostIds.toList(growable: false)),
+      );
+    }
   }
 
   void _startConnectivityListener() {
@@ -288,11 +363,11 @@ class AccountService extends ChangeNotifier {
     notifyListeners();
 
     try {
-      final lastId = await _secretStore.read(_lastHostIdKey);
+      final lastId = _preferredHostId ?? await _secretStore.read(_lastHostIdKey);
       final hosts = await listHosts();
       RemoteHost? target;
 
-      if (lastId != null && lastId.isNotEmpty) {
+      if (lastId != null && lastId.isNotEmpty && !_hiddenHostIds.contains(lastId)) {
         for (final h in hosts) {
           if (h.id == lastId && h.online && h.trust == RemoteHostTrust.pinned) {
             target = h;
@@ -303,7 +378,10 @@ class AccountService extends ChangeNotifier {
 
       if (target == null) {
         final pinnedOnline = hosts
-            .where((h) => h.online && h.trust == RemoteHostTrust.pinned)
+            .where((h) =>
+                h.online &&
+                h.trust == RemoteHostTrust.pinned &&
+                !_hiddenHostIds.contains(h.id))
             .toList(growable: false);
         if (pinnedOnline.length == 1) {
           target = pinnedOnline.first;
@@ -375,9 +453,51 @@ class AccountService extends ChangeNotifier {
     _connectedHost = host;
     _activeClient = client;
     _reconnectAttempts = 0;
+    _preferredHostId = host.id;
+    if (_hiddenHostIds.remove(host.id)) {
+      unawaited(_persistHiddenHostIds());
+    }
     unawaited(_secretStore.write(_lastHostIdKey, host.id));
     notifyListeners();
     return client;
+  }
+
+  Future<void> setHostAlias(String hostId, String? alias) async {
+    final trimmed = alias?.trim() ?? '';
+    if (trimmed.isEmpty) {
+      _hostAliases.remove(hostId);
+    } else {
+      _hostAliases[hostId] = trimmed;
+    }
+    await _persistHostAliases();
+    notifyListeners();
+  }
+
+  Future<void> setPreferredHost(String hostId) async {
+    _preferredHostId = hostId;
+    await _secretStore.write(_lastHostIdKey, hostId);
+    notifyListeners();
+  }
+
+  Future<void> removeHostLocally(String hostId) async {
+    if (_connectedHost?.id == hostId || _lastDesiredHost?.id == hostId) {
+      await disconnectHost();
+    }
+    await account.forgetHost(hostId);
+    if (_preferredHostId == hostId) {
+      _preferredHostId = null;
+      await _secretStore.delete(_lastHostIdKey);
+    }
+    _hiddenHostIds.add(hostId);
+    await _persistHiddenHostIds();
+    notifyListeners();
+  }
+
+  Future<void> restoreHiddenHost(String hostId) async {
+    if (_hiddenHostIds.remove(hostId)) {
+      await _persistHiddenHostIds();
+      notifyListeners();
+    }
   }
 
   Future<void> forgetHost(String hostId) async {
@@ -402,6 +522,7 @@ class AccountService extends ChangeNotifier {
 
   Future<void> logout() async {
     await disconnectHost();
+    _preferredHostId = null;
     await _secretStore.delete(_lastHostIdKey);
     await account.logout();
     _currentUser = null;

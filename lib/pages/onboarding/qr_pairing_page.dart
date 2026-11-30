@@ -11,7 +11,9 @@ import '../../utils/haptics.dart';
 enum _PairingStep { scan, confirmHost, showCode }
 
 class QrPairingPage extends StatefulWidget {
-  const QrPairingPage({super.key});
+  final String? initialManualCode;
+
+  const QrPairingPage({super.key, this.initialManualCode});
 
   @override
   State<QrPairingPage> createState() => _QrPairingPageState();
@@ -33,6 +35,20 @@ class _QrPairingPageState extends State<QrPairingPage> {
   RemotePairing? _activePairing;
   StreamSubscription<PairingState>? _stateSub;
   PairingState? _pairingState;
+
+  @override
+  void initState() {
+    super.initState();
+    final initial = widget.initialManualCode?.trim();
+    if (initial != null && initial.isNotEmpty) {
+      _manualController.text = initial;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          unawaited(_handleRawCode(initial));
+        }
+      });
+    }
+  }
 
   @override
   void dispose() {

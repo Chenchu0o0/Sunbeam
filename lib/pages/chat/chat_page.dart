@@ -448,13 +448,15 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         sessionsProvider: _sessionsProvider,
         currentUser: account.currentUser,
         connectedHost: account.connectedHost,
+        connectedHostName: account.connectedHost != null
+            ? account.displayNameForHost(account.connectedHost!)
+            : null,
         currentSessionId: _activeSessionId,
         onSelectSession: _switchToSession,
         onCreateSession: _startNewBlankSession,
         onOpenRemoteSettings: () => context.push('/settings?tab=0'),
         onOpenModelSettings: () => context.push('/settings?tab=1'),
         onOpenPluginsSettings: () => context.push('/settings?tab=2'),
-        onOpenDesktopWeb: () => context.push('/desktop-web'),
         onOpenArchivedSessions: () => context.push('/settings?tab=3'),
         onOpenGeneralSettings: () => context.push('/settings?tab=4'),
       ),
@@ -462,16 +464,6 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         backgroundColor: DshColors.bgBase,
         title: _buildAppBarTitle(account, chatProvider),
         actions: [
-          if (account.activeClient != null)
-            IconButton(
-              onPressed: () => context.push('/desktop-web'),
-              icon: const Icon(
-                Icons.language_rounded,
-                color: DshColors.textSecondary,
-                size: 20,
-              ),
-              tooltip: '桌面端网页版',
-            ),
           IconButton(
             onPressed: () => _startNewBlankSession(),
             icon: const Icon(
@@ -558,8 +550,9 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         const SizedBox(width: 8),
         Expanded(
           child: Text(
-            host?.name ??
-                (account.isAutoConnecting ? '正在重连桌面端…' : 'DeepSeek Harness'),
+            host != null
+                ? account.displayNameForHost(host)
+                : (account.isAutoConnecting ? '正在重连桌面端…' : 'DeepSeek Harness'),
             style: const TextStyle(
               color: DshColors.textPrimary,
               fontSize: 15,
@@ -1315,27 +1308,31 @@ class _MessageList extends StatelessWidget {
 
         return ListView.builder(
           controller: scrollController,
+          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+          addAutomaticKeepAlives: false,
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
           itemCount: totalCount,
           itemBuilder: (_, index) {
             if (hasHeader && index == 0) {
-              return Padding(
-                padding: const EdgeInsets.only(bottom: 12),
-                child: Center(
-                  child: OutlinedButton.icon(
-                    onPressed: provider.isLoadingHistory
-                        ? null
-                        : provider.loadOlderHistory,
-                    icon: provider.isLoadingHistory
-                        ? const SizedBox(
-                            width: 14,
-                            height: 14,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
-                        : const Icon(Icons.history_rounded, size: 16),
-                    label: Text(
-                      provider.isLoadingHistory ? '正在同步历史…' : '加载更早的桌面端历史消息',
-                      style: const TextStyle(fontSize: 12),
+              return RepaintBoundary(
+                child: Padding(
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: Center(
+                    child: OutlinedButton.icon(
+                      onPressed: provider.isLoadingHistory
+                          ? null
+                          : provider.loadOlderHistory,
+                      icon: provider.isLoadingHistory
+                          ? const SizedBox(
+                              width: 14,
+                              height: 14,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.history_rounded, size: 16),
+                      label: Text(
+                        provider.isLoadingHistory ? '正在同步历史…' : '加载更早的桌面端历史消息',
+                        style: const TextStyle(fontSize: 12),
+                      ),
                     ),
                   ),
                 ),
@@ -1343,16 +1340,18 @@ class _MessageList extends StatelessWidget {
             }
 
             final entry = entries[hasHeader ? index - 1 : index];
-            return switch (entry) {
-              _ToolGroupEntry(:final tools) => Padding(
-                  padding: const EdgeInsets.only(bottom: 10),
-                  child: ToolGroupCard(
-                    key: ValueKey('group_${tools.first.key}'),
-                    tools: tools,
+            return RepaintBoundary(
+              child: switch (entry) {
+                _ToolGroupEntry(:final tools) => Padding(
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: ToolGroupCard(
+                      key: ValueKey('group_${tools.first.key}'),
+                      tools: tools,
+                    ),
                   ),
-                ),
-              _SingleEntry(:final item) => _ChatItemTile(item: item),
-            };
+                _SingleEntry(:final item) => _ChatItemTile(item: item),
+              },
+            );
           },
         );
       },
