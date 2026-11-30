@@ -1,0 +1,28 @@
+# Flutter
+.dart_tool/
+.flutter-plugins
+.flutter-plugins-dependencies
+.packages
+*.iml
+*.lock
+build/
+ios/Pods/
+ios/Flutter/Flutter.podspec
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# macOS
+.DS_Store
+
+# iOS
+ios/**/*.pbxuser
+ios/**/*.perspective
+ios/**/*.xcworkspace/xcuserdata
+
+# General
+*.log

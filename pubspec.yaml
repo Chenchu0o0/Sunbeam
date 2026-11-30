@@ -1,0 +1,38 @@
+name: dsh_sunlit
+description: "Dsh Sunlit - 远程控制桌面端 DSH 的 iOS 移动应用"
+publish_to: 'none'
+
+version: 0.1.0+1
+
+environment:
+  sdk: ^3.13.4
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+  # 核心 DSH 包（本地路径）
+  dsh_client:
+    path: ../dsh-Go-repo/packages/dsh_client
+  dsh_remote:
+    path: ../dsh-Go-repo/packages/dsh_remote
+
+  # 安全存储
+  flutter_secure_storage: ^11.2.0
+
+  # UI 和路由
+  flutter_markdown: ^0.7.4
+  go_router: ^14.6.2
+  provider: ^6.1.2
+
+  # 功能
+  mobile_scanner: ^7.5.0
+  intl: any
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true
