@@ -1,4 +1,3 @@
-import 'package:dsh_client/dsh_client.dart';
 import 'package:dsh_remote/dsh_remote.dart';
 import 'package:flutter/material.dart';
 import '../../data/sessions_provider.dart';
@@ -684,7 +683,7 @@ class _BottomFooterItem extends StatelessWidget {
                 overflow: TextOverflow.ellipsis,
               ),
             ),
-            if (trailing != null) trailing!,
+            ?trailing,
           ],
         ),
       ),

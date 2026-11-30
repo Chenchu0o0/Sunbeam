@@ -409,7 +409,7 @@ class _ProviderCard extends StatelessWidget {
             ),
           ],
           const Spacer(),
-          if (trailing != null) trailing!,
+          ?trailing,
         ],
       ),
     );
