@@ -174,7 +174,7 @@ class _SessionPageState extends State<SessionPage> {
             child: ListView.separated(
               padding: const EdgeInsets.fromLTRB(16, 12, 16, 88),
               itemCount: sessions.length,
-              separatorBuilder: (_, __) => const SizedBox(height: 8),
+              separatorBuilder: (_, _) => const SizedBox(height: 8),
               itemBuilder: (_, index) {
                 final session = sessions[index];
                 final title = (session.title?.trim().isNotEmpty ?? false)

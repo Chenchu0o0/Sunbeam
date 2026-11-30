@@ -206,10 +206,10 @@ class _LoginPageState extends State<LoginPage> {
                       Container(
                         padding: const EdgeInsets.all(12),
                         decoration: BoxDecoration(
-                          color: DshColors.toolError.withOpacity(0.1),
+                          color: DshColors.toolError.withValues(alpha: 0.1),
                           borderRadius: BorderRadius.circular(8),
                           border: Border.all(
-                            color: DshColors.toolError.withOpacity(0.4),
+                            color: DshColors.toolError.withValues(alpha: 0.4),
                           ),
                         ),
                         child: Text(

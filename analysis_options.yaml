@@ -5,7 +5,6 @@ linter:
     - avoid_empty_else
     - avoid_print
     - avoid_relative_lib_imports
-    - avoid_returning_null_for_future
     - avoid_slow_async_io
     - cancel_subscriptions
     - close_sinks
@@ -13,7 +12,6 @@ linter:
     - control_flow_in_finally
     - empty_statements
     - hash_and_equals
-    - invariant_booleans
     - leading_newlines_in_multiline_strings
     - literal_only_boolean_expressions
     - no_adjacent_strings_in_list

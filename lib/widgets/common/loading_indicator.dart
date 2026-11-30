@@ -4,7 +4,7 @@ import '../../theme/dsh_colors.dart';
 class DshLoadingIndicator extends StatelessWidget {
   final String? message;
 
-  const DshLoadingIndicator({Key? key, this.message}) : super(key: key);
+  const DshLoadingIndicator({super.key, this.message});
 
   @override
   Widget build(BuildContext context) {
@@ -12,14 +12,14 @@ class DshLoadingIndicator extends StatelessWidget {
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          CircularProgressIndicator(
+          const CircularProgressIndicator(
             valueColor: AlwaysStoppedAnimation(DshColors.accentPrimary),
           ),
           if (message != null) ...[
-            SizedBox(height: 16),
+            const SizedBox(height: 16),
             Text(
               message!,
-              style: TextStyle(color: DshColors.textSecondary),
+              style: const TextStyle(color: DshColors.textSecondary),
             ),
           ],
         ],

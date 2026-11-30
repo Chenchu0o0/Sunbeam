@@ -1,8 +1,10 @@
+import 'package:flutter/foundation.dart';
+
 class DshLogger {
-  static void info(String message) => print('[INFO] $message');
+  static void info(String message) => debugPrint('[INFO] $message');
   static void error(String message, [Object? error]) {
-    print('[ERROR] $message');
-    if (error != null) print('  → $error');
+    debugPrint('[ERROR] $message');
+    if (error != null) debugPrint('  → $error');
   }
-  static void debug(String message) => print('[DEBUG] $message');
+  static void debug(String message) => debugPrint('[DEBUG] $message');
 }

@@ -50,9 +50,9 @@ class _ApprovalBannerState extends State<ApprovalBanner> {
     return Container(
       margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
       decoration: BoxDecoration(
-        color: DshColors.toolRunning.withOpacity(0.08),
+        color: DshColors.toolRunning.withValues(alpha: 0.08),
         border: Border.all(
-          color: DshColors.toolRunning.withOpacity(0.3),
+          color: DshColors.toolRunning.withValues(alpha: 0.3),
           width: 1,
         ),
         borderRadius: BorderRadius.circular(10),
@@ -68,10 +68,10 @@ class _ApprovalBannerState extends State<ApprovalBanner> {
                   width: 32,
                   height: 32,
                   decoration: BoxDecoration(
-                    color: DshColors.toolRunning.withOpacity(0.15),
+                    color: DshColors.toolRunning.withValues(alpha: 0.15),
                     borderRadius: BorderRadius.circular(8),
                     border: Border.all(
-                      color: DshColors.toolRunning.withOpacity(0.3),
+                      color: DshColors.toolRunning.withValues(alpha: 0.3),
                     ),
                   ),
                   child: const Icon(
@@ -135,7 +135,7 @@ class _ApprovalBannerState extends State<ApprovalBanner> {
           if (_isExpanded && details.isNotEmpty) ...[
             Container(
               height: 1,
-              color: DshColors.toolRunning.withOpacity(0.1),
+              color: DshColors.toolRunning.withValues(alpha: 0.1),
             ),
             Padding(
               padding: const EdgeInsets.all(12),
@@ -144,7 +144,7 @@ class _ApprovalBannerState extends State<ApprovalBanner> {
           ],
           Container(
             height: 1,
-            color: DshColors.toolRunning.withOpacity(0.1),
+            color: DshColors.toolRunning.withValues(alpha: 0.1),
           ),
           Padding(
             padding: const EdgeInsets.all(10),
@@ -277,10 +277,10 @@ class _ActionButton extends StatelessWidget {
         child: Container(
           padding: const EdgeInsets.symmetric(vertical: 9),
           decoration: BoxDecoration(
-            color: color.withOpacity(0.1),
+            color: color.withValues(alpha: 0.1),
             borderRadius: BorderRadius.circular(8),
             border: Border.all(
-              color: color.withOpacity(0.3),
+              color: color.withValues(alpha: 0.3),
               width: 1,
             ),
           ),

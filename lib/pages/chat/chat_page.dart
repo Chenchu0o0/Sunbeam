@@ -133,7 +133,7 @@ class _ChatPageState extends State<ChatPage> {
       backgroundColor: DshColors.bgSurface,
       elevation: 0,
       title: Consumer<ChatProvider>(
-        builder: (_, provider, __) {
+        builder: (_, provider, _) {
           final sessionTitle = provider.title != '新对话'
               ? provider.title
               : (widget.initialTitle ?? widget.hostName);
@@ -171,7 +171,7 @@ class _ChatPageState extends State<ChatPage> {
       ),
       actions: [
         Consumer<ChatProvider>(
-          builder: (_, provider, __) => provider.isRunning
+          builder: (_, provider, _) => provider.isRunning
               ? const Padding(
                   padding: EdgeInsets.all(14),
                   child: SizedBox(
@@ -196,7 +196,7 @@ class _ConnectionBanner extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Consumer<ChatProvider>(
-      builder: (_, provider, __) {
+      builder: (_, provider, _) {
         final state = provider.connectionState;
         final error = provider.errorMessage;
         if (state == DshConnectionState.connected && error == null) {
@@ -220,7 +220,7 @@ class _ConnectionBanner extends StatelessWidget {
         return Container(
           width: double.infinity,
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-          color: color.withOpacity(0.12),
+          color: color.withValues(alpha: 0.12),
           child: Row(
             children: [
               if (showSpinner)
@@ -266,7 +266,7 @@ class _ApprovalStack extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Consumer<ChatProvider>(
-      builder: (_, provider, __) {
+      builder: (_, provider, _) {
         if (provider.pendingApprovals.isEmpty) return const SizedBox.shrink();
 
         return Column(
@@ -298,7 +298,7 @@ class _MessageList extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Consumer<ChatProvider>(
-      builder: (_, provider, __) {
+      builder: (_, provider, _) {
         final items = provider.items;
 
         if (items.isEmpty &&
@@ -385,9 +385,9 @@ class _UserBubble extends StatelessWidget {
             ),
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
             decoration: BoxDecoration(
-              color: DshColors.accent.withOpacity(0.15),
+              color: DshColors.accent.withValues(alpha: 0.15),
               borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: DshColors.accent.withOpacity(0.3)),
+              border: Border.all(color: DshColors.accent.withValues(alpha: 0.3)),
             ),
             child: SelectableText(
               item.text,
@@ -588,9 +588,9 @@ class _NoticeBanner extends StatelessWidget {
       margin: const EdgeInsets.only(bottom: 10),
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
       decoration: BoxDecoration(
-        color: color.withOpacity(0.1),
+        color: color.withValues(alpha: 0.1),
         borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: color.withOpacity(0.3)),
+        border: Border.all(color: color.withValues(alpha: 0.3)),
       ),
       child: Text(
         text,
@@ -625,7 +625,7 @@ class _InputBar extends StatelessWidget {
         border: Border(top: BorderSide(color: DshColors.border)),
       ),
       child: Consumer<ChatProvider>(
-        builder: (_, provider, __) {
+        builder: (_, provider, _) {
           final canSend = provider.isConnected && !provider.isSending;
 
           return Row(
@@ -636,7 +636,7 @@ class _InputBar extends StatelessWidget {
                   decoration: BoxDecoration(
                     color: DshColors.bgElevated,
                     borderRadius: BorderRadius.circular(12),
-                    border: const Border.all(color: DshColors.border),
+                    border: Border.all(color: DshColors.border),
                   ),
                   child: TextField(
                     controller: controller,
@@ -673,7 +673,7 @@ class _InputBar extends StatelessWidget {
                   child: IconButton.filled(
                     onPressed: provider.cancelRun,
                     style: IconButton.styleFrom(
-                      backgroundColor: DshColors.toolError.withOpacity(0.18),
+                      backgroundColor: DshColors.toolError.withValues(alpha: 0.18),
                       foregroundColor: DshColors.toolError,
                       fixedSize: const Size(44, 44),
                     ),
@@ -709,7 +709,7 @@ class _SendButton extends StatelessWidget {
   Widget build(BuildContext context) {
     return ValueListenableBuilder<TextEditingValue>(
       valueListenable: controller,
-      builder: (_, value, __) {
+      builder: (_, value, _) {
         final hasText = value.text.trim().isNotEmpty;
         final active = canSend && hasText;
 

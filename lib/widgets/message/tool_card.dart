@@ -142,10 +142,10 @@ class _DshToolCardState extends State<DshToolCard> {
                       width: double.infinity,
                       padding: const EdgeInsets.all(10),
                       decoration: BoxDecoration(
-                        color: DshColors.toolError.withOpacity(0.1),
+                        color: DshColors.toolError.withValues(alpha: 0.1),
                         borderRadius: BorderRadius.circular(8),
                         border: Border.all(
-                          color: DshColors.toolError.withOpacity(0.3),
+                          color: DshColors.toolError.withValues(alpha: 0.3),
                         ),
                       ),
                       child: Text(

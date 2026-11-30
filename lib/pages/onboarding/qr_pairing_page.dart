@@ -191,9 +191,9 @@ class _QrPairingPageState extends State<QrPairingPage> {
                   Container(
                     padding: const EdgeInsets.all(14),
                     decoration: BoxDecoration(
-                      color: DshColors.toolError.withOpacity(0.1),
+                      color: DshColors.toolError.withValues(alpha: 0.1),
                       border: Border.all(
-                        color: DshColors.toolError.withOpacity(0.4),
+                        color: DshColors.toolError.withValues(alpha: 0.4),
                       ),
                       borderRadius: BorderRadius.circular(10),
                     ),
@@ -424,7 +424,7 @@ class _QrPairingPageState extends State<QrPairingPage> {
             decoration: BoxDecoration(
               color: DshColors.bgElevated,
               borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: DshColors.accent.withOpacity(0.4)),
+              border: Border.all(color: DshColors.accent.withValues(alpha: 0.4)),
             ),
             child: Text(
               pairing.verificationCode,

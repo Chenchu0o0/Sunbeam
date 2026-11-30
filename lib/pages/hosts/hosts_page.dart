@@ -216,7 +216,7 @@ class _HostsPageState extends State<HostsPage> {
             child: ListView.separated(
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
               itemCount: hosts.length,
-              separatorBuilder: (_, __) => const SizedBox(height: 8),
+              separatorBuilder: (_, _) => const SizedBox(height: 8),
               itemBuilder: (_, i) {
                 final host = hosts[i];
                 return _HostCard(
@@ -263,7 +263,7 @@ class _HostCard extends StatelessWidget {
             border: Border.all(
               color: online
                   ? DshColors.border
-                  : DshColors.border.withOpacity(0.5),
+                  : DshColors.border.withValues(alpha: 0.5),
             ),
           ),
           child: Row(
@@ -407,8 +407,8 @@ class _TrustBadge extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
       decoration: BoxDecoration(
-        color: color.withOpacity(0.1),
-        border: Border.all(color: color.withOpacity(0.3)),
+        color: color.withValues(alpha: 0.1),
+        border: Border.all(color: color.withValues(alpha: 0.3)),
         borderRadius: BorderRadius.circular(4),
       ),
       child: Text(
