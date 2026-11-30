@@ -407,4 +407,13 @@ class AccountService extends ChangeNotifier {
     _currentUser = null;
     notifyListeners();
   }
+
+  @override
+  void dispose() {
+    _reconnectTimer?.cancel();
+    _reconnectTimer = null;
+    unawaited(_connectivitySub?.cancel());
+    _connectivitySub = null;
+    super.dispose();
+  }
 }
