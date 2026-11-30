@@ -111,16 +111,22 @@ class _QrPairingPageState extends State<QrPairingPage> {
 
       final paired = await pairing.result;
       await accountService.refreshUser();
-      await accountService.tryAutoReconnect();
+      final connected =
+          await accountService.connectHostById(paired.host.deviceId);
       if (!mounted) return;
 
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('已配对并连接桌面端：${paired.host.name}')),
-      );
-      if (context.canPop()) {
-        context.pop(true);
-      } else {
+      if (connected) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('已配对并连接桌面端：${paired.host.name}')),
+        );
         context.go('/');
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('已配对「${paired.host.name}」，请点击主机完成连接'),
+          ),
+        );
+        context.go('/settings?tab=0');
       }
     } on PairingException catch (e) {
       if (!mounted) return;

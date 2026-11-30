@@ -14,6 +14,8 @@ class SessionDrawer extends StatefulWidget {
   final VoidCallback onOpenRemoteSettings;
   final VoidCallback onOpenGeneralSettings;
   final VoidCallback onOpenModelSettings;
+  final VoidCallback onOpenPluginsSettings;
+  final VoidCallback onOpenDesktopWeb;
   final VoidCallback onOpenArchivedSessions;
 
   const SessionDrawer({
@@ -27,6 +29,8 @@ class SessionDrawer extends StatefulWidget {
     required this.onOpenRemoteSettings,
     required this.onOpenGeneralSettings,
     required this.onOpenModelSettings,
+    required this.onOpenPluginsSettings,
+    required this.onOpenDesktopWeb,
     required this.onOpenArchivedSessions,
   });
 
@@ -84,6 +88,21 @@ class _SessionDrawerState extends State<SessionDrawer> {
     controller.dispose();
     if (nextTitle == null || nextTitle.isEmpty) return;
     await provider.renameSession(session.sessionId, nextTitle);
+  }
+
+  String _displayAccountName() {
+    final acc = widget.currentUser?.account;
+    if (acc == null || acc.isEmpty) return '设置与登录';
+    if (acc.startsWith('dsh-device:')) {
+      return widget.connectedHost?.name ?? '已配对设备';
+    }
+    return acc;
+  }
+
+  String _avatarLetter() {
+    final name = _displayAccountName();
+    if (name == '设置与登录' || name == '已配对设备') return '晴';
+    return name[0].toUpperCase();
   }
 
   void _showFeatureTip(String label) {
@@ -155,21 +174,27 @@ class _SessionDrawerState extends State<SessionDrawer> {
             const SizedBox(height: 10),
             _SidebarMenuItem(
               icon: Icons.extension_outlined,
-              label: '插件与模型',
+              label: '插件',
+              onTap: () {
+                Navigator.of(context).pop();
+                widget.onOpenPluginsSettings();
+              },
+            ),
+            _SidebarMenuItem(
+              icon: Icons.storage_outlined,
+              label: '模型与 API',
               onTap: () {
                 Navigator.of(context).pop();
                 widget.onOpenModelSettings();
               },
             ),
             _SidebarMenuItem(
-              icon: Icons.schedule_rounded,
-              label: '自动化任务',
-              onTap: () => _showFeatureTip('自动化任务'),
-            ),
-            _SidebarMenuItem(
-              icon: Icons.menu_book_outlined,
-              label: '技能中心',
-              onTap: () => _showFeatureTip('技能中心'),
+              icon: Icons.language_rounded,
+              label: '桌面端网页版',
+              onTap: () {
+                Navigator.of(context).pop();
+                widget.onOpenDesktopWeb();
+              },
             ),
             _SidebarMenuItem(
               icon: Icons.inventory_2_outlined,
@@ -178,6 +203,11 @@ class _SessionDrawerState extends State<SessionDrawer> {
                 Navigator.of(context).pop();
                 widget.onOpenArchivedSessions();
               },
+            ),
+            _SidebarMenuItem(
+              icon: Icons.schedule_rounded,
+              label: '自动化任务',
+              onTap: () => _showFeatureTip('自动化任务'),
             ),
             const SizedBox(height: 10),
             Padding(
@@ -290,9 +320,7 @@ class _SessionDrawerState extends State<SessionDrawer> {
                 radius: 13,
                 backgroundColor: DshColors.accentSoft,
                 child: Text(
-                  (widget.currentUser?.account.isNotEmpty ?? false)
-                      ? widget.currentUser!.account[0].toUpperCase()
-                      : '晴',
+                  _avatarLetter(),
                   style: const TextStyle(
                     color: DshColors.accent,
                     fontSize: 12,
@@ -300,7 +328,7 @@ class _SessionDrawerState extends State<SessionDrawer> {
                   ),
                 ),
               ),
-              label: widget.currentUser?.account ?? '设置与登录',
+              label: _displayAccountName(),
               trailing: const Icon(
                 Icons.settings_outlined,
                 size: 16,

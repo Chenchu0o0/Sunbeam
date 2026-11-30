@@ -3,6 +3,7 @@ import 'package:go_router/go_router.dart';
 import 'pages/chat/chat_page.dart';
 import 'pages/onboarding/qr_pairing_page.dart';
 import 'pages/settings/settings_page.dart';
+import 'pages/web/desktop_web_page.dart';
 import 'theme/dsh_theme.dart';
 
 class DshSunlitApp extends StatefulWidget {
@@ -42,6 +43,10 @@ class _DshSunlitAppState extends State<DshSunlitApp> {
         GoRoute(
           path: '/qr-pairing',
           builder: (context, state) => const QrPairingPage(),
+        ),
+        GoRoute(
+          path: '/desktop-web',
+          builder: (context, state) => const DesktopWebPage(),
         ),
       ],
     );

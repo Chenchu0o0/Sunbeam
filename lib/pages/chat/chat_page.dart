@@ -429,13 +429,25 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         onCreateSession: _startNewBlankSession,
         onOpenRemoteSettings: () => context.push('/settings?tab=0'),
         onOpenModelSettings: () => context.push('/settings?tab=1'),
-        onOpenArchivedSessions: () => context.push('/settings?tab=2'),
-        onOpenGeneralSettings: () => context.push('/settings?tab=3'),
+        onOpenPluginsSettings: () => context.push('/settings?tab=2'),
+        onOpenDesktopWeb: () => context.push('/desktop-web'),
+        onOpenArchivedSessions: () => context.push('/settings?tab=3'),
+        onOpenGeneralSettings: () => context.push('/settings?tab=4'),
       ),
       appBar: AppBar(
         backgroundColor: DshColors.bgBase,
         title: _buildAppBarTitle(account, chatProvider),
         actions: [
+          if (account.activeClient != null)
+            IconButton(
+              onPressed: () => context.push('/desktop-web'),
+              icon: const Icon(
+                Icons.language_rounded,
+                color: DshColors.textSecondary,
+                size: 20,
+              ),
+              tooltip: '桌面端网页版',
+            ),
           IconButton(
             onPressed: () => _startNewBlankSession(),
             icon: const Icon(

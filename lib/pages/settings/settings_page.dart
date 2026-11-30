@@ -5,6 +5,7 @@ import '../../data/account_service.dart';
 import '../../data/sessions_provider.dart';
 import '../../theme/dsh_colors.dart';
 import '../../widgets/settings/models_settings_tab.dart';
+import '../../widgets/settings/plugins_settings_tab.dart';
 import '../../widgets/settings/remote_hosts_tab.dart';
 
 class SettingsPage extends StatefulWidget {
@@ -22,6 +23,7 @@ class _SettingsPageState extends State<SettingsPage> {
   static const _tabs = [
     (icon: Icons.desktop_windows_outlined, label: '远程主机'),
     (icon: Icons.storage_outlined, label: '模型'),
+    (icon: Icons.extension_outlined, label: '插件'),
     (icon: Icons.inventory_2_outlined, label: '归档会话'),
     (icon: Icons.person_outline_rounded, label: '账号与状态'),
   ];
@@ -64,7 +66,8 @@ class _SettingsPageState extends State<SettingsPage> {
             child: switch (_selectedIndex) {
               0 => const RemoteHostsTab(),
               1 => const ModelsSettingsTab(),
-              2 => const _ArchivedSessionsTab(),
+              2 => const PluginsSettingsTab(),
+              3 => const _ArchivedSessionsTab(),
               _ => const _AccountOverviewTab(),
             },
           ),

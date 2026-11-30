@@ -156,9 +156,7 @@ class _RemoteHostsTabState extends State<RemoteHostsTab> {
       messenger.showSnackBar(
         SnackBar(content: Text('已连接到 ${host.name}')),
       );
-      if (context.canPop()) {
-        context.pop();
-      }
+      context.go('/');
     } on RemoteConnectException catch (e) {
       if (!mounted) return;
       if (e.code == 'PEER_IDENTITY_MISMATCH') {

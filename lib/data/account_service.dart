@@ -35,6 +35,13 @@ class AccountService extends ChangeNotifier {
   bool get isLoggedIn => _currentUser != null;
   RemoteHost? get connectedHost => _connectedHost;
   DshClient? get activeClient => _activeClient;
+  RemoteHostSession? get activeRemoteSession {
+    final carrier = _activeClient?.carrier;
+    if (carrier is RemoteTunnelCarrier) {
+      return carrier.session;
+    }
+    return null;
+  }
   RemoteConnectionState? get connectionState => _connectionState;
   bool get isAutoConnecting => _isAutoConnecting;
   String get serverUrl => account.serverUrl.toString();
@@ -115,6 +122,27 @@ class AccountService extends ChangeNotifier {
 
   Future<List<RemoteHost>> listHosts() async {
     return await account.listHosts();
+  }
+
+  /// 按 hostId 查找并连接主机（配对完成后立即调用，若刚上线则短暂重试一次）
+  Future<bool> connectHostById(String hostId) async {
+    for (var attempt = 0; attempt < 2; attempt++) {
+      try {
+        final hosts = await listHosts();
+        for (final h in hosts) {
+          if (h.id == hostId && h.online) {
+            await connectHost(h);
+            return true;
+          }
+        }
+      } catch (e) {
+        debugPrint('[AccountService] connectHostById attempt $attempt failed: $e');
+      }
+      if (attempt == 0) {
+        await Future<void>.delayed(const Duration(milliseconds: 1500));
+      }
+    }
+    return false;
   }
 
   /// 启动后静默尝试重连上次使用过的已信任在线主机
