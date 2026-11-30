@@ -108,51 +108,55 @@ class _RemoteHostsTabState extends State<RemoteHostsTab> {
     final controller = TextEditingController();
     final code = await showDialog<String>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('粘贴配对链接'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text(
-              '输入或粘贴 Windows 桌面端 DSH Remote 提供的配对链接或配对码：',
-              style: TextStyle(color: DshColors.textSecondary, fontSize: 12.5),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: controller,
-              maxLines: 3,
-              minLines: 2,
-              autofocus: true,
-              decoration: InputDecoration(
-                hintText: 'https://... 或 dsh-pair://...',
-                suffixIcon: IconButton(
-                  tooltip: '从剪贴板粘贴',
-                  icon: const Icon(Icons.content_paste_rounded, size: 18),
-                  onPressed: () async {
-                    final data = await Clipboard.getData(Clipboard.kTextPlain);
-                    final text = data?.text?.trim();
-                    if (text != null && text.isNotEmpty) {
-                      DshHaptics.light();
-                      controller.text = text;
-                    }
-                  },
+      builder: (ctx) {
+        final p = ctx.dsh;
+        return AlertDialog(
+          title: const Text('粘贴配对链接'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                '输入或粘贴 Windows 桌面端 DSH Remote 提供的配对链接或配对码：',
+                style: TextStyle(color: p.textSecondary, fontSize: 12.5),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: controller,
+                maxLines: 3,
+                minLines: 2,
+                autofocus: true,
+                decoration: InputDecoration(
+                  hintText: 'https://... 或 dsh-pair://...',
+                  suffixIcon: IconButton(
+                    tooltip: '从剪贴板粘贴',
+                    icon: const Icon(Icons.content_paste_rounded, size: 18),
+                    onPressed: () async {
+                      final data =
+                          await Clipboard.getData(Clipboard.kTextPlain);
+                      final text = data?.text?.trim();
+                      if (text != null && text.isNotEmpty) {
+                        DshHaptics.light();
+                        controller.text = text;
+                      }
+                    },
+                  ),
                 ),
               ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(ctx).pop(controller.text.trim()),
+              child: const Text('开始配对'),
             ),
           ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(ctx).pop(controller.text.trim()),
-            child: const Text('开始配对'),
-          ),
-        ],
-      ),
+        );
+      },
     );
     controller.dispose();
     if (!mounted || code == null || code.isEmpty) return;
@@ -165,50 +169,53 @@ class _RemoteHostsTabState extends State<RemoteHostsTab> {
     final confirmed = await showDialog<bool>(
       context: context,
       barrierDismissible: false,
-      builder: (ctx) => AlertDialog(
-        title: const Text('信任这台主机？'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              '首次连接主机「${host.name}」，请核对桌面端显示的指纹：',
-              style: const TextStyle(
-                color: DshColors.textSecondary,
-                fontSize: 13,
-              ),
-            ),
-            const SizedBox(height: 12),
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.all(10),
-              decoration: BoxDecoration(
-                color: DshColors.bgElevated,
-                borderRadius: BorderRadius.circular(8),
-                border: Border.all(color: DshColors.border),
-              ),
-              child: SelectableText(
-                fingerprint,
-                style: const TextStyle(
-                  color: DshColors.textPrimary,
-                  fontSize: 12,
-                  fontFamily: 'monospace',
+      builder: (ctx) {
+        final p = ctx.dsh;
+        return AlertDialog(
+          title: const Text('信任这台主机？'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                '首次连接主机「${host.name}」，请核对桌面端显示的指纹：',
+                style: TextStyle(
+                  color: p.textSecondary,
+                  fontSize: 13,
                 ),
               ),
+              const SizedBox(height: 12),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: p.bgElevated,
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: p.border),
+                ),
+                child: SelectableText(
+                  fingerprint,
+                  style: TextStyle(
+                    color: p.textPrimary,
+                    fontSize: 12,
+                    fontFamily: 'monospace',
+                  ),
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: const Text('信任并连接'),
             ),
           ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('信任并连接'),
-          ),
-        ],
-      ),
+        );
+      },
     );
     return confirmed ?? false;
   }
@@ -285,43 +292,46 @@ class _RemoteHostsTabState extends State<RemoteHostsTab> {
     );
     final result = await showDialog<String>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('修改主机备注名'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              '原主机名称：${host.name.isEmpty ? '未命名主机' : host.name}',
-              style: const TextStyle(color: DshColors.textSecondary, fontSize: 12),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: controller,
-              autofocus: true,
-              decoration: const InputDecoration(
-                labelText: '备注名称',
-                hintText: '例如 家里电脑 / 办公室工作站（留空恢复原名）',
+      builder: (ctx) {
+        final p = ctx.dsh;
+        return AlertDialog(
+          title: const Text('修改主机备注名'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                '原主机名称：${host.name.isEmpty ? '未命名主机' : host.name}',
+                style: TextStyle(color: p.textSecondary, fontSize: 12),
               ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: controller,
+                autofocus: true,
+                decoration: const InputDecoration(
+                  labelText: '备注名称',
+                  hintText: '例如 家里电脑 / 办公室工作站（留空恢复原名）',
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            if ((account.aliasForHost(host.id) ?? '').isNotEmpty)
+              TextButton(
+                onPressed: () => Navigator.of(ctx).pop(''),
+                child: const Text('恢复原名'),
+              ),
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(ctx).pop(controller.text.trim()),
+              child: const Text('保存'),
             ),
           ],
-        ),
-        actions: [
-          if ((account.aliasForHost(host.id) ?? '').isNotEmpty)
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop(''),
-              child: const Text('恢复原名'),
-            ),
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(ctx).pop(controller.text.trim()),
-            child: const Text('保存'),
-          ),
-        ],
-      ),
+        );
+      },
     );
     controller.dispose();
     if (result == null || !mounted) return;
@@ -342,69 +352,72 @@ class _RemoteHostsTabState extends State<RemoteHostsTab> {
 
     await showDialog<void>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(displayName),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            _DetailRow(label: '原主机名', value: host.name.isEmpty ? '未命名' : host.name),
-            _DetailRow(label: '主机 ID', value: host.id),
-            _DetailRow(label: '系统平台', value: host.platform),
-            _DetailRow(
-              label: 'DSH 版本',
-              value: (host.harnessVersion ?? '').isNotEmpty
-                  ? host.harnessVersion!
-                  : '未知',
-            ),
-            _DetailRow(label: '在线状态', value: host.online ? '在线' : '离线'),
-            _DetailRow(label: '信任状态', value: trustLabel),
-            const SizedBox(height: 10),
-            const Text(
-              '身份公钥指纹',
-              style: TextStyle(color: DshColors.textSecondary, fontSize: 11.5),
-            ),
-            const SizedBox(height: 6),
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.all(10),
-              decoration: BoxDecoration(
-                color: DshColors.bgElevated,
-                borderRadius: BorderRadius.circular(8),
-                border: Border.all(color: DshColors.border),
+      builder: (ctx) {
+        final p = ctx.dsh;
+        return AlertDialog(
+          title: Text(displayName),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              _DetailRow(label: '原主机名', value: host.name.isEmpty ? '未命名' : host.name),
+              _DetailRow(label: '主机 ID', value: host.id),
+              _DetailRow(label: '系统平台', value: host.platform),
+              _DetailRow(
+                label: 'DSH 版本',
+                value: (host.harnessVersion ?? '').isNotEmpty
+                    ? host.harnessVersion!
+                    : '未知',
               ),
-              child: SelectableText(
-                fingerprint,
-                style: const TextStyle(
-                  color: DshColors.textPrimary,
-                  fontSize: 11.5,
-                  fontFamily: 'monospace',
+              _DetailRow(label: '在线状态', value: host.online ? '在线' : '离线'),
+              _DetailRow(label: '信任状态', value: trustLabel),
+              const SizedBox(height: 10),
+              Text(
+                '身份公钥指纹',
+                style: TextStyle(color: p.textSecondary, fontSize: 11.5),
+              ),
+              const SizedBox(height: 6),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: p.bgElevated,
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: p.border),
+                ),
+                child: SelectableText(
+                  fingerprint,
+                  style: TextStyle(
+                    color: p.textPrimary,
+                    fontSize: 11.5,
+                    fontFamily: 'monospace',
+                  ),
                 ),
               ),
+            ],
+          ),
+          actions: [
+            if (host.fingerprint != null)
+              TextButton.icon(
+                onPressed: () async {
+                  await Clipboard.setData(ClipboardData(text: fingerprint));
+                  DshHaptics.light();
+                  if (ctx.mounted) {
+                    ScaffoldMessenger.of(ctx).showSnackBar(
+                      const SnackBar(content: Text('已复制公钥指纹')),
+                    );
+                  }
+                },
+                icon: const Icon(Icons.copy_rounded, size: 16),
+                label: const Text('复制指纹'),
+              ),
+            FilledButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: const Text('关闭'),
             ),
           ],
-        ),
-        actions: [
-          if (host.fingerprint != null)
-            TextButton.icon(
-              onPressed: () async {
-                await Clipboard.setData(ClipboardData(text: fingerprint));
-                DshHaptics.light();
-                if (ctx.mounted) {
-                  ScaffoldMessenger.of(ctx).showSnackBar(
-                    const SnackBar(content: Text('已复制公钥指纹')),
-                  );
-                }
-              },
-              icon: const Icon(Icons.copy_rounded, size: 16),
-              label: const Text('复制指纹'),
-            ),
-          FilledButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: const Text('关闭'),
-          ),
-        ],
-      ),
+        );
+      },
     );
   }
 
@@ -546,10 +559,11 @@ class _RemoteHostsTabState extends State<RemoteHostsTab> {
 
   @override
   Widget build(BuildContext context) {
+    final p = context.dsh;
     final account = context.watch<AccountService>();
 
     if (!account.isLoggedIn) {
-      return _buildUnauthenticatedView();
+      return _buildUnauthenticatedView(p);
     }
 
     return RefreshIndicator(
@@ -563,9 +577,9 @@ class _RemoteHostsTabState extends State<RemoteHostsTab> {
           Container(
             padding: const EdgeInsets.all(16),
             decoration: BoxDecoration(
-              color: DshColors.bgBase,
+              color: p.bgBase,
               borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: DshColors.border),
+              border: Border.all(color: p.border),
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -576,32 +590,32 @@ class _RemoteHostsTabState extends State<RemoteHostsTab> {
                       width: 40,
                       height: 40,
                       decoration: BoxDecoration(
-                        color: DshColors.accentSoft,
+                        color: p.accentSoft,
                         borderRadius: BorderRadius.circular(10),
                       ),
-                      child: const Icon(
+                      child: Icon(
                         Icons.qr_code_scanner_rounded,
-                        color: DshColors.accent,
+                        color: p.accent,
                       ),
                     ),
                     const SizedBox(width: 12),
-                    const Expanded(
+                    Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
                             '新增桌面端主机',
                             style: TextStyle(
-                              color: DshColors.textPrimary,
+                              color: p.textPrimary,
                               fontSize: 14,
                               fontWeight: FontWeight.w600,
                             ),
                           ),
-                          SizedBox(height: 2),
+                          const SizedBox(height: 2),
                           Text(
                             '扫码绑定新电脑，或粘贴桌面端配对链接',
                             style: TextStyle(
-                              color: DshColors.textSecondary,
+                              color: p.textSecondary,
                               fontSize: 12,
                             ),
                             maxLines: 1,
@@ -652,11 +666,11 @@ class _RemoteHostsTabState extends State<RemoteHostsTab> {
           const SizedBox(height: 18),
           Row(
             children: [
-              const Expanded(
+              Expanded(
                 child: Text(
                   '已配对主机（左滑或点右侧可管理）',
                   style: TextStyle(
-                    color: DshColors.textSecondary,
+                    color: p.textSecondary,
                     fontSize: 12.5,
                     fontWeight: FontWeight.w600,
                   ),
@@ -667,10 +681,10 @@ class _RemoteHostsTabState extends State<RemoteHostsTab> {
                   DshHaptics.light();
                   _refreshIfLoggedIn();
                 },
-                icon: const Icon(
+                icon: Icon(
                   Icons.refresh_rounded,
                   size: 18,
-                  color: DshColors.textSecondary,
+                  color: p.textSecondary,
                 ),
                 tooltip: '刷新列表',
               ),
@@ -690,9 +704,9 @@ class _RemoteHostsTabState extends State<RemoteHostsTab> {
                 return Container(
                   padding: const EdgeInsets.all(20),
                   decoration: BoxDecoration(
-                    color: DshColors.bgBase,
+                    color: p.bgBase,
                     borderRadius: BorderRadius.circular(14),
-                    border: Border.all(color: DshColors.border),
+                    border: Border.all(color: p.border),
                   ),
                   child: Column(
                     children: [
@@ -728,15 +742,15 @@ class _RemoteHostsTabState extends State<RemoteHostsTab> {
                     Container(
                       padding: const EdgeInsets.all(28),
                       decoration: BoxDecoration(
-                        color: DshColors.bgBase,
+                        color: p.bgBase,
                         borderRadius: BorderRadius.circular(14),
-                        border: Border.all(color: DshColors.border),
+                        border: Border.all(color: p.border),
                       ),
-                      child: const Text(
+                      child: Text(
                         '当前没有显示中的已配对主机，可点击上方「扫码配对」或「粘贴链接」绑定电脑。',
                         textAlign: TextAlign.center,
                         style: TextStyle(
-                          color: DshColors.textSecondary,
+                          color: p.textSecondary,
                           fontSize: 13,
                         ),
                       ),
@@ -815,13 +829,13 @@ class _RemoteHostsTabState extends State<RemoteHostsTab> {
                                   ? Icons.keyboard_arrow_down_rounded
                                   : Icons.keyboard_arrow_right_rounded,
                               size: 18,
-                              color: DshColors.textSecondary,
+                              color: p.textSecondary,
                             ),
                             const SizedBox(width: 4),
                             Text(
                               '已移除主机 (${hiddenHosts.length})',
-                              style: const TextStyle(
-                                color: DshColors.textSecondary,
+                              style: TextStyle(
+                                color: p.textSecondary,
                                 fontSize: 12.5,
                                 fontWeight: FontWeight.w500,
                               ),
@@ -839,9 +853,9 @@ class _RemoteHostsTabState extends State<RemoteHostsTab> {
                             vertical: 11,
                           ),
                           decoration: BoxDecoration(
-                            color: DshColors.bgBase,
+                            color: p.bgBase,
                             borderRadius: BorderRadius.circular(12),
-                            border: Border.all(color: DshColors.border),
+                            border: Border.all(color: p.border),
                           ),
                           child: Row(
                             children: [
@@ -851,8 +865,8 @@ class _RemoteHostsTabState extends State<RemoteHostsTab> {
                                   children: [
                                     Text(
                                       account.displayNameForHost(host),
-                                      style: const TextStyle(
-                                        color: DshColors.textPrimary,
+                                      style: TextStyle(
+                                        color: p.textPrimary,
                                         fontSize: 13.5,
                                         fontWeight: FontWeight.w500,
                                       ),
@@ -861,8 +875,8 @@ class _RemoteHostsTabState extends State<RemoteHostsTab> {
                                     const SizedBox(height: 2),
                                     Text(
                                       '${host.platform} · ${host.online ? '在线' : '离线'}',
-                                      style: const TextStyle(
-                                        color: DshColors.textTertiary,
+                                      style: TextStyle(
+                                        color: p.textTertiary,
                                         fontSize: 11.5,
                                       ),
                                     ),
@@ -900,7 +914,7 @@ class _RemoteHostsTabState extends State<RemoteHostsTab> {
     );
   }
 
-  Widget _buildUnauthenticatedView() {
+  Widget _buildUnauthenticatedView(DshPalette p) {
     final canSubmit = !_isLoggingIn &&
         _emailController.text.trim().isNotEmpty &&
         _passwordController.text.isNotEmpty;
@@ -911,33 +925,33 @@ class _RemoteHostsTabState extends State<RemoteHostsTab> {
         Container(
           padding: const EdgeInsets.all(20),
           decoration: BoxDecoration(
-            color: DshColors.bgBase,
+            color: p.bgBase,
             borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: DshColors.border),
+            border: Border.all(color: p.border),
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              const Icon(
+              Icon(
                 Icons.devices_rounded,
                 size: 40,
-                color: DshColors.accent,
+                color: p.accent,
               ),
               const SizedBox(height: 12),
-              const Text(
+              Text(
                 '连接你的 Windows 桌面端',
                 textAlign: TextAlign.center,
                 style: TextStyle(
-                  color: DshColors.textPrimary,
+                  color: p.textPrimary,
                   fontSize: 17,
                   fontWeight: FontWeight.w600,
                 ),
               ),
               const SizedBox(height: 6),
-              const Text(
+              Text(
                 '扫描桌面端 DSH Remote 插件生成的配对二维码，或粘贴配对链接同步主机列表。',
                 textAlign: TextAlign.center,
-                style: TextStyle(color: DshColors.textSecondary, fontSize: 13),
+                style: TextStyle(color: p.textSecondary, fontSize: 13),
               ),
               const SizedBox(height: 18),
               FilledButton.icon(
@@ -1067,6 +1081,7 @@ class _HostTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final p = context.dsh;
     final online = host.online;
     final lower = host.platform.toLowerCase();
     final IconData icon;
@@ -1082,7 +1097,7 @@ class _HostTile extends StatelessWidget {
       RemoteHostTrust.pinned => (DshColors.toolSuccess, '已信任'),
       RemoteHostTrust.keyChanged => (DshColors.toolError, '密钥变更'),
       RemoteHostTrust.unpinned => (DshColors.toolWarning, '未固定'),
-      RemoteHostTrust.unknown => (DshColors.textSecondary, '未知'),
+      RemoteHostTrust.unknown => (p.textSecondary, '未知'),
     };
 
     return InkWell(
@@ -1095,10 +1110,10 @@ class _HostTile extends StatelessWidget {
         child: Container(
           padding: const EdgeInsets.fromLTRB(14, 13, 8, 13),
           decoration: BoxDecoration(
-            color: DshColors.bgBase,
+            color: p.bgBase,
             borderRadius: BorderRadius.circular(14),
             border: Border.all(
-              color: isCurrent ? DshColors.accent : DshColors.border,
+              color: isCurrent ? p.accent : p.border,
               width: isCurrent ? 1.5 : 1,
             ),
           ),
@@ -1108,10 +1123,10 @@ class _HostTile extends StatelessWidget {
                 width: 40,
                 height: 40,
                 decoration: BoxDecoration(
-                  color: isCurrent ? DshColors.accentSoft : DshColors.bgElevated,
+                  color: isCurrent ? p.accentSoft : p.bgElevated,
                   borderRadius: BorderRadius.circular(10),
                 ),
-                child: Icon(icon, color: DshColors.accent, size: 20),
+                child: Icon(icon, color: p.accent, size: 20),
               ),
               const SizedBox(width: 12),
               Expanded(
@@ -1123,8 +1138,8 @@ class _HostTile extends StatelessWidget {
                         Expanded(
                           child: Text(
                             displayName,
-                            style: const TextStyle(
-                              color: DshColors.textPrimary,
+                            style: TextStyle(
+                              color: p.textPrimary,
                               fontSize: 14,
                               fontWeight: FontWeight.w600,
                             ),
@@ -1139,13 +1154,13 @@ class _HostTile extends StatelessWidget {
                               vertical: 2,
                             ),
                             decoration: BoxDecoration(
-                              color: DshColors.accentSoft,
+                              color: p.accentSoft,
                               borderRadius: BorderRadius.circular(5),
                             ),
-                            child: const Text(
+                            child: Text(
                               '默认',
                               style: TextStyle(
-                                color: DshColors.accent,
+                                color: p.accent,
                                 fontSize: 10,
                                 fontWeight: FontWeight.w600,
                               ),
@@ -1182,7 +1197,7 @@ class _HostTile extends StatelessWidget {
                           decoration: BoxDecoration(
                             color: online
                                 ? DshColors.toolSuccess
-                                : DshColors.textTertiary,
+                                : p.textTertiary,
                             shape: BoxShape.circle,
                           ),
                         ),
@@ -1192,9 +1207,7 @@ class _HostTile extends StatelessWidget {
                               ? '当前已连接'
                               : (online ? '在线' : '离线'),
                           style: TextStyle(
-                            color: isCurrent
-                                ? DshColors.accent
-                                : DshColors.textSecondary,
+                            color: isCurrent ? p.accent : p.textSecondary,
                             fontSize: 12,
                           ),
                         ),
@@ -1203,8 +1216,8 @@ class _HostTile extends StatelessWidget {
                           Flexible(
                             child: Text(
                               host.name,
-                              style: const TextStyle(
-                                color: DshColors.textTertiary,
+                              style: TextStyle(
+                                color: p.textTertiary,
                                 fontSize: 11,
                               ),
                               overflow: TextOverflow.ellipsis,
@@ -1215,8 +1228,8 @@ class _HostTile extends StatelessWidget {
                           const SizedBox(width: 8),
                           Text(
                             'DSH ${host.harnessVersion}',
-                            style: const TextStyle(
-                              color: DshColors.textTertiary,
+                            style: TextStyle(
+                              color: p.textTertiary,
                               fontSize: 11,
                             ),
                           ),
@@ -1239,9 +1252,9 @@ class _HostTile extends StatelessWidget {
                 IconButton(
                   onPressed: onMore,
                   tooltip: '管理主机',
-                  icon: const Icon(
+                  icon: Icon(
                     Icons.more_horiz_rounded,
-                    color: DshColors.textSecondary,
+                    color: p.textSecondary,
                     size: 20,
                   ),
                 ),
@@ -1261,6 +1274,7 @@ class _DetailRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final p = context.dsh;
     return Padding(
       padding: const EdgeInsets.only(bottom: 6),
       child: Row(
@@ -1270,8 +1284,8 @@ class _DetailRow extends StatelessWidget {
             width: 72,
             child: Text(
               label,
-              style: const TextStyle(
-                color: DshColors.textSecondary,
+              style: TextStyle(
+                color: p.textSecondary,
                 fontSize: 12,
               ),
             ),
@@ -1279,8 +1293,8 @@ class _DetailRow extends StatelessWidget {
           Expanded(
             child: Text(
               value,
-              style: const TextStyle(
-                color: DshColors.textPrimary,
+              style: TextStyle(
+                color: p.textPrimary,
                 fontSize: 12.5,
                 fontWeight: FontWeight.w500,
               ),

@@ -84,30 +84,32 @@ class _QuestionCardState extends State<QuestionCard> {
 
   @override
   Widget build(BuildContext context) {
+    final p = context.dsh;
+
     return Container(
       margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: DshColors.accent.withValues(alpha: 0.08),
+        color: p.accent.withValues(alpha: 0.10),
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: DshColors.accent.withValues(alpha: 0.35)),
+        border: Border.all(color: p.accent.withValues(alpha: 0.35)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisSize: MainAxisSize.min,
         children: [
-          const Row(
+          Row(
             children: [
               Icon(
                 Icons.help_outline_rounded,
-                color: DshColors.accent,
+                color: p.accent,
                 size: 18,
               ),
-              SizedBox(width: 8),
+              const SizedBox(width: 8),
               Text(
                 '桌面端等待你的选择',
                 style: TextStyle(
-                  color: DshColors.accent,
+                  color: p.accent,
                   fontSize: 13,
                   fontWeight: FontWeight.w600,
                 ),
@@ -121,7 +123,7 @@ class _QuestionCardState extends State<QuestionCard> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  for (final q in widget.request.questions) _buildQuestion(q),
+                  for (final q in widget.request.questions) _buildQuestion(p, q),
                 ],
               ),
             ),
@@ -158,7 +160,7 @@ class _QuestionCardState extends State<QuestionCard> {
     );
   }
 
-  Widget _buildQuestion(UserQuestion q) {
+  Widget _buildQuestion(DshPalette p, UserQuestion q) {
     final selected = _selected[q.id]!;
     final controller = _customControllers[q.id]!;
 
@@ -170,8 +172,8 @@ class _QuestionCardState extends State<QuestionCard> {
           if (q.header != null && q.header!.isNotEmpty) ...[
             Text(
               q.header!,
-              style: const TextStyle(
-                color: DshColors.textSecondary,
+              style: TextStyle(
+                color: p.textSecondary,
                 fontSize: 11,
                 fontWeight: FontWeight.w600,
               ),
@@ -180,8 +182,8 @@ class _QuestionCardState extends State<QuestionCard> {
           ],
           Text(
             q.question,
-            style: const TextStyle(
-              color: DshColors.textPrimary,
+            style: TextStyle(
+              color: p.textPrimary,
               fontSize: 14,
               fontWeight: FontWeight.w600,
             ),
@@ -192,17 +194,17 @@ class _QuestionCardState extends State<QuestionCard> {
               width: double.infinity,
               padding: const EdgeInsets.all(10),
               decoration: BoxDecoration(
-                color: DshColors.bgElevated,
+                color: p.bgElevated,
                 borderRadius: BorderRadius.circular(8),
-                border: Border.all(color: DshColors.border),
+                border: Border.all(color: p.border),
               ),
               child: MarkdownBody(
                 data: q.detail!,
                 styleSheet: MarkdownStyleSheet.fromTheme(
                   Theme.of(context),
                 ).copyWith(
-                  p: const TextStyle(
-                    color: DshColors.textSecondary,
+                  p: TextStyle(
+                    color: p.textSecondary,
                     fontSize: 12,
                     height: 1.4,
                   ),
@@ -241,13 +243,13 @@ class _QuestionCardState extends State<QuestionCard> {
                     ),
                     decoration: BoxDecoration(
                       color: selected.contains(opt.label)
-                          ? DshColors.accent.withValues(alpha: 0.16)
-                          : DshColors.bgSurface,
+                          ? p.accent.withValues(alpha: 0.16)
+                          : p.bgSurface,
                       borderRadius: BorderRadius.circular(8),
                       border: Border.all(
                         color: selected.contains(opt.label)
-                            ? DshColors.accent
-                            : DshColors.border,
+                            ? p.accent
+                            : p.border,
                       ),
                     ),
                     child: Row(
@@ -262,8 +264,8 @@ class _QuestionCardState extends State<QuestionCard> {
                                   : Icons.radio_button_off_rounded),
                           size: 16,
                           color: selected.contains(opt.label)
-                              ? DshColors.accent
-                              : DshColors.textTertiary,
+                              ? p.accent
+                              : p.textTertiary,
                         ),
                         const SizedBox(width: 8),
                         Expanded(
@@ -272,8 +274,8 @@ class _QuestionCardState extends State<QuestionCard> {
                             children: [
                               Text(
                                 opt.label,
-                                style: const TextStyle(
-                                  color: DshColors.textPrimary,
+                                style: TextStyle(
+                                  color: p.textPrimary,
                                   fontSize: 13,
                                   fontWeight: FontWeight.w500,
                                 ),
@@ -282,8 +284,8 @@ class _QuestionCardState extends State<QuestionCard> {
                                   opt.description!.isNotEmpty)
                                 Text(
                                   opt.description!,
-                                  style: const TextStyle(
-                                    color: DshColors.textSecondary,
+                                  style: TextStyle(
+                                    color: p.textSecondary,
                                     fontSize: 11,
                                   ),
                                 ),
@@ -301,7 +303,7 @@ class _QuestionCardState extends State<QuestionCard> {
             controller: controller,
             enabled: !_isSubmitting,
             onChanged: (_) => setState(() {}),
-            style: const TextStyle(color: DshColors.textPrimary, fontSize: 13),
+            style: TextStyle(color: p.textPrimary, fontSize: 13),
             decoration: InputDecoration(
               hintText: q.options.isEmpty ? '请输入你的回答…' : '补充说明（可选）…',
               contentPadding: const EdgeInsets.symmetric(

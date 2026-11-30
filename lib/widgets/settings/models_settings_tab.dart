@@ -78,75 +78,79 @@ class _ModelsSettingsTabState extends State<ModelsSettingsTab> {
     final action = await showDialog<String>(
       context: context,
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDialogState) => AlertDialog(
-          title: const Text('配置官方 DeepSeek API'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text(
-                r'密钥将加密发送并保存至 Windows 桌面端 $DSH_HOME/.credentials.yaml。',
-                style: TextStyle(color: DshColors.textSecondary, fontSize: 12),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: controller,
-                obscureText: obscure,
-                autofocus: true,
-                decoration: InputDecoration(
-                  labelText: 'DEEPSEEK_API_KEY',
-                  hintText: 'sk-...',
-                  suffixIcon: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      IconButton(
-                        tooltip: '从剪贴板粘贴',
-                        icon: const Icon(Icons.content_paste_rounded, size: 18),
-                        onPressed: () async {
-                          final data =
-                              await Clipboard.getData(Clipboard.kTextPlain);
-                          final text = data?.text?.trim();
-                          if (text != null && text.isNotEmpty) {
-                            DshHaptics.light();
-                            controller.text = text;
-                          }
-                        },
-                      ),
-                      IconButton(
-                        tooltip: obscure ? '显示密钥' : '隐藏密钥',
-                        icon: Icon(
-                          obscure
-                              ? Icons.visibility_outlined
-                              : Icons.visibility_off_outlined,
-                          size: 18,
+        builder: (ctx, setDialogState) {
+          final p = ctx.dsh;
+          return AlertDialog(
+            title: const Text('配置官方 DeepSeek API'),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  r'密钥将加密发送并保存至 Windows 桌面端 $DSH_HOME/.credentials.yaml。',
+                  style: TextStyle(color: p.textSecondary, fontSize: 12),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: controller,
+                  obscureText: obscure,
+                  autofocus: true,
+                  decoration: InputDecoration(
+                    labelText: 'DEEPSEEK_API_KEY',
+                    hintText: 'sk-...',
+                    suffixIcon: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        IconButton(
+                          tooltip: '从剪贴板粘贴',
+                          icon: const Icon(Icons.content_paste_rounded, size: 18),
+                          onPressed: () async {
+                            final data =
+                                await Clipboard.getData(Clipboard.kTextPlain);
+                            final text = data?.text?.trim();
+                            if (text != null && text.isNotEmpty) {
+                              DshHaptics.light();
+                              controller.text = text;
+                            }
+                          },
                         ),
-                        onPressed: () =>
-                            setDialogState(() => obscure = !obscure),
-                      ),
-                    ],
+                        IconButton(
+                          tooltip: obscure ? '显示密钥' : '隐藏密钥',
+                          icon: Icon(
+                            obscure
+                                ? Icons.visibility_outlined
+                                : Icons.visibility_off_outlined,
+                            size: 18,
+                          ),
+                          onPressed: () =>
+                              setDialogState(() => obscure = !obscure),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
+              ],
+            ),
+            actions: [
+              if (status?.configured == true)
+                TextButton(
+                  onPressed: () => Navigator.of(ctx).pop('clear'),
+                  style: TextButton.styleFrom(
+                    foregroundColor: DshColors.toolError,
+                  ),
+                  child: const Text('清除密钥'),
+                ),
+              TextButton(
+                onPressed: () => Navigator.of(ctx).pop(),
+                child: const Text('取消'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.of(ctx).pop('save'),
+                child: const Text('保存'),
               ),
             ],
-          ),
-          actions: [
-            if (status?.configured == true)
-              TextButton(
-                onPressed: () => Navigator.of(ctx).pop('clear'),
-                style:
-                    TextButton.styleFrom(foregroundColor: DshColors.toolError),
-                child: const Text('清除密钥'),
-              ),
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop(),
-              child: const Text('取消'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.of(ctx).pop('save'),
-              child: const Text('保存'),
-            ),
-          ],
-        ),
+          );
+        },
       ),
     );
     final key = controller.text.trim();
@@ -253,17 +257,18 @@ class _ModelsSettingsTabState extends State<ModelsSettingsTab> {
 
   @override
   Widget build(BuildContext context) {
+    final p = context.dsh;
     final account = context.watch<AccountService>();
     final client = account.activeClient;
 
     if (client == null) {
-      return const Center(
+      return Center(
         child: Padding(
-          padding: EdgeInsets.all(24),
+          padding: const EdgeInsets.all(24),
           child: Text(
             '请先在「远程主机」中连接 Windows 桌面端，然后管理官方及第三方模型提供商。',
             textAlign: TextAlign.center,
-            style: TextStyle(color: DshColors.textSecondary, fontSize: 13),
+            style: TextStyle(color: p.textSecondary, fontSize: 13),
           ),
         ),
       );
@@ -281,18 +286,18 @@ class _ModelsSettingsTabState extends State<ModelsSettingsTab> {
       child: ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          const Text(
+          Text(
             '模型与 API 供应商',
             style: TextStyle(
-              color: DshColors.textPrimary,
+              color: p.textPrimary,
               fontSize: 18,
               fontWeight: FontWeight.w600,
             ),
           ),
           const SizedBox(height: 4),
-          const Text(
+          Text(
             '管理官方账号与第三方兼容接口（左滑自定义卡片可快速删除）。',
-            style: TextStyle(color: DshColors.textSecondary, fontSize: 12.5),
+            style: TextStyle(color: p.textSecondary, fontSize: 12.5),
           ),
           if (_error != null) ...[
             const SizedBox(height: 12),
@@ -340,8 +345,8 @@ class _ModelsSettingsTabState extends State<ModelsSettingsTab> {
               Expanded(
                 child: Text(
                   '第三方模型供应商 (${profiles.length})',
-                  style: const TextStyle(
-                    color: DshColors.textSecondary,
+                  style: TextStyle(
+                    color: p.textSecondary,
                     fontSize: 12.5,
                     fontWeight: FontWeight.w600,
                   ),
@@ -352,37 +357,38 @@ class _ModelsSettingsTabState extends State<ModelsSettingsTab> {
                   DshHaptics.light();
                   _load();
                 },
-                icon: const Icon(
+                icon: Icon(
                   Icons.refresh_rounded,
                   size: 18,
-                  color: DshColors.textSecondary,
+                  color: p.textSecondary,
                 ),
                 tooltip: '刷新列表',
               ),
             ],
           ),
           const SizedBox(height: 6),
-          for (final p in profiles) ...[
+          for (final profile in profiles) ...[
             Builder(
               builder: (context) {
-                final canRemove = _providerSettings?.removable(p.route) ?? true;
-                final host = _extractHostLabel(p.baseUrl);
+                final canRemove =
+                    _providerSettings?.removable(profile.route) ?? true;
+                final host = _extractHostLabel(profile.baseUrl);
                 final subtitleParts = <String>[
                   if (host.isNotEmpty) host,
-                  '${p.models.length} 个模型',
+                  '${profile.models.length} 个模型',
                 ];
                 final card = _ProviderCard(
-                  title: p.label,
+                  title: profile.label,
                   subtitle: subtitleParts.join(' · '),
-                  badgeText: _protocolShortLabel(p.protocol),
-                  statusActive: p.apiKeyEnv == null ||
-                      _credentials[p.apiKeyEnv]?.configured == true,
-                  onTap: () => _openProviderEditor(existing: p),
+                  badgeText: _protocolShortLabel(profile.protocol),
+                  statusActive: profile.apiKeyEnv == null ||
+                      _credentials[profile.apiKeyEnv]?.configured == true,
+                  onTap: () => _openProviderEditor(existing: profile),
                   trailing: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       OutlinedButton(
-                        onPressed: () => _openProviderEditor(existing: p),
+                        onPressed: () => _openProviderEditor(existing: profile),
                         style: OutlinedButton.styleFrom(
                           padding: const EdgeInsets.symmetric(
                             horizontal: 12,
@@ -396,11 +402,11 @@ class _ModelsSettingsTabState extends State<ModelsSettingsTab> {
                         const SizedBox(width: 4),
                         IconButton(
                           tooltip: '删除供应商',
-                          onPressed: () => _confirmAndDeleteProvider(p),
-                          icon: const Icon(
+                          onPressed: () => _confirmAndDeleteProvider(profile),
+                          icon: Icon(
                             Icons.delete_outline_rounded,
                             size: 18,
-                            color: DshColors.textSecondary,
+                            color: p.textSecondary,
                           ),
                         ),
                       ],
@@ -410,9 +416,9 @@ class _ModelsSettingsTabState extends State<ModelsSettingsTab> {
 
                 if (!canRemove) return card;
                 return Dismissible(
-                  key: ValueKey('provider_${p.route}'),
+                  key: ValueKey('provider_${profile.route}'),
                   direction: DismissDirection.endToStart,
-                  confirmDismiss: (_) => _confirmAndDeleteProvider(p),
+                  confirmDismiss: (_) => _confirmAndDeleteProvider(profile),
                   background: Container(
                     alignment: Alignment.centerRight,
                     padding: const EdgeInsets.symmetric(horizontal: 18),
@@ -453,19 +459,19 @@ class _ModelsSettingsTabState extends State<ModelsSettingsTab> {
             child: Container(
               height: 48,
               decoration: BoxDecoration(
-                color: DshColors.bgBase,
+                color: p.bgBase,
                 borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: DshColors.border),
+                border: Border.all(color: p.border),
               ),
-              child: const Row(
+              child: Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  Icon(Icons.add_rounded, size: 18, color: DshColors.accent),
-                  SizedBox(width: 6),
+                  Icon(Icons.add_rounded, size: 18, color: p.accent),
+                  const SizedBox(width: 6),
                   Text(
                     '添加第三方模型提供商',
                     style: TextStyle(
-                      color: DshColors.accent,
+                      color: p.accent,
                       fontSize: 13.5,
                       fontWeight: FontWeight.w600,
                     ),
@@ -501,8 +507,8 @@ class _ProviderCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final dotColor =
-        statusActive ? DshColors.toolSuccess : DshColors.textTertiary;
+    final p = context.dsh;
+    final dotColor = statusActive ? DshColors.toolSuccess : p.textTertiary;
 
     return InkWell(
       borderRadius: BorderRadius.circular(12),
@@ -510,9 +516,9 @@ class _ProviderCard extends StatelessWidget {
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
         decoration: BoxDecoration(
-          color: DshColors.bgBase,
+          color: p.bgBase,
           borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: DshColors.border),
+          border: Border.all(color: p.border),
         ),
         child: Row(
           children: [
@@ -525,8 +531,8 @@ class _ProviderCard extends StatelessWidget {
                       Flexible(
                         child: Text(
                           title,
-                          style: const TextStyle(
-                            color: DshColors.textPrimary,
+                          style: TextStyle(
+                            color: p.textPrimary,
                             fontSize: 14,
                             fontWeight: FontWeight.w600,
                           ),
@@ -541,14 +547,14 @@ class _ProviderCard extends StatelessWidget {
                             vertical: 2,
                           ),
                           decoration: BoxDecoration(
-                            color: DshColors.bgElevated,
+                            color: p.bgElevated,
                             borderRadius: BorderRadius.circular(5),
-                            border: Border.all(color: DshColors.border),
+                            border: Border.all(color: p.border),
                           ),
                           child: Text(
                             badgeText!,
-                            style: const TextStyle(
-                              color: DshColors.textSecondary,
+                            style: TextStyle(
+                              color: p.textSecondary,
                               fontSize: 10,
                               fontWeight: FontWeight.w500,
                             ),
@@ -575,8 +581,8 @@ class _ProviderCard extends StatelessWidget {
                     const SizedBox(height: 3),
                     Text(
                       subtitle!,
-                      style: const TextStyle(
-                        color: DshColors.textSecondary,
+                      style: TextStyle(
+                        color: p.textSecondary,
                         fontSize: 11.5,
                       ),
                       maxLines: 1,
@@ -872,6 +878,7 @@ class _CustomProviderSheetState extends State<_CustomProviderSheet> {
 
   @override
   Widget build(BuildContext context) {
+    final p = context.dsh;
     final query = _modelFilterController.text.trim().toLowerCase();
     final filteredDiscovered = query.isEmpty
         ? _discoveredModels
@@ -885,9 +892,9 @@ class _CustomProviderSheetState extends State<_CustomProviderSheet> {
         constraints: BoxConstraints(
           maxHeight: MediaQuery.of(context).size.height * 0.9,
         ),
-        decoration: const BoxDecoration(
-          color: DshColors.bgBase,
-          borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+        decoration: BoxDecoration(
+          color: p.bgBase,
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
         ),
         child: SafeArea(
           child: Column(
@@ -899,7 +906,7 @@ class _CustomProviderSheetState extends State<_CustomProviderSheet> {
                   width: 36,
                   height: 4,
                   decoration: BoxDecoration(
-                    color: DshColors.border,
+                    color: p.border,
                     borderRadius: BorderRadius.circular(2),
                   ),
                 ),
@@ -911,8 +918,8 @@ class _CustomProviderSheetState extends State<_CustomProviderSheet> {
                     Expanded(
                       child: Text(
                         _isEditing ? '编辑模型提供商' : '添加模型提供商',
-                        style: const TextStyle(
-                          color: DshColors.textPrimary,
+                        style: TextStyle(
+                          color: p.textPrimary,
                           fontSize: 17,
                           fontWeight: FontWeight.w600,
                         ),
@@ -920,10 +927,10 @@ class _CustomProviderSheetState extends State<_CustomProviderSheet> {
                     ),
                     IconButton(
                       onPressed: () => Navigator.of(context).pop(false),
-                      icon: const Icon(
+                      icon: Icon(
                         Icons.close_rounded,
                         size: 20,
-                        color: DshColors.textSecondary,
+                        color: p.textSecondary,
                       ),
                     ),
                   ],
@@ -936,10 +943,10 @@ class _CustomProviderSheetState extends State<_CustomProviderSheet> {
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       if (!_isEditing) ...[
-                        const Text(
+                        Text(
                           '快速预设',
                           style: TextStyle(
-                            color: DshColors.textSecondary,
+                            color: p.textSecondary,
                             fontSize: 12,
                             fontWeight: FontWeight.w500,
                           ),
@@ -980,10 +987,10 @@ class _CustomProviderSheetState extends State<_CustomProviderSheet> {
                         ),
                       ],
                       const SizedBox(height: 12),
-                      const Text(
+                      Text(
                         '接口协议',
                         style: TextStyle(
-                          color: DshColors.textSecondary,
+                          color: p.textSecondary,
                           fontSize: 12,
                           fontWeight: FontWeight.w500,
                         ),
@@ -1097,8 +1104,8 @@ class _CustomProviderSheetState extends State<_CustomProviderSheet> {
                           Expanded(
                             child: Text(
                               '模型配置（已选 ${_selectedModels.length} 个）',
-                              style: const TextStyle(
-                                color: DshColors.textSecondary,
+                              style: TextStyle(
+                                color: p.textSecondary,
                                 fontSize: 12,
                                 fontWeight: FontWeight.w500,
                               ),
@@ -1137,9 +1144,9 @@ class _CustomProviderSheetState extends State<_CustomProviderSheet> {
                         Container(
                           padding: const EdgeInsets.all(10),
                           decoration: BoxDecoration(
-                            color: DshColors.bgSidebar,
+                            color: p.bgSidebar,
                             borderRadius: BorderRadius.circular(12),
-                            border: Border.all(color: DshColors.border),
+                            border: Border.all(color: p.border),
                           ),
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1237,7 +1244,7 @@ class _CustomProviderSheetState extends State<_CustomProviderSheet> {
                                   4,
                                 ),
                                 decoration: BoxDecoration(
-                                  color: DshColors.accentSoft,
+                                  color: p.accentSoft,
                                   borderRadius: BorderRadius.circular(8),
                                 ),
                                 child: Row(
@@ -1245,8 +1252,8 @@ class _CustomProviderSheetState extends State<_CustomProviderSheet> {
                                   children: [
                                     Text(
                                       id,
-                                      style: const TextStyle(
-                                        color: DshColors.accent,
+                                      style: TextStyle(
+                                        color: p.accent,
                                         fontSize: 11.5,
                                         fontWeight: FontWeight.w500,
                                       ),
@@ -1259,10 +1266,10 @@ class _CustomProviderSheetState extends State<_CustomProviderSheet> {
                                           () => _selectedModels.remove(id),
                                         );
                                       },
-                                      child: const Icon(
+                                      child: Icon(
                                         Icons.close_rounded,
                                         size: 14,
-                                        color: DshColors.accent,
+                                        color: p.accent,
                                       ),
                                     ),
                                   ],
@@ -1357,6 +1364,7 @@ class _PresetPill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final p = context.dsh;
     return InkWell(
       borderRadius: BorderRadius.circular(9),
       onTap: onTap,
@@ -1364,16 +1372,16 @@ class _PresetPill extends StatelessWidget {
         duration: const Duration(milliseconds: 140),
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
         decoration: BoxDecoration(
-          color: selected ? DshColors.accentSoft : DshColors.bgElevated,
+          color: selected ? p.accentSoft : p.bgElevated,
           borderRadius: BorderRadius.circular(9),
           border: Border.all(
-            color: selected ? DshColors.accent : DshColors.border,
+            color: selected ? p.accent : p.border,
           ),
         ),
         child: Text(
           label,
           style: TextStyle(
-            color: selected ? DshColors.accent : DshColors.textSecondary,
+            color: selected ? p.accent : p.textSecondary,
             fontSize: 12.5,
             fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
           ),
@@ -1398,6 +1406,7 @@ class _ProtocolOptionCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final p = context.dsh;
     return InkWell(
       borderRadius: BorderRadius.circular(10),
       onTap: onTap,
@@ -1405,10 +1414,10 @@ class _ProtocolOptionCard extends StatelessWidget {
         duration: const Duration(milliseconds: 140),
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 9),
         decoration: BoxDecoration(
-          color: selected ? DshColors.accentSoft : DshColors.bgElevated,
+          color: selected ? p.accentSoft : p.bgElevated,
           borderRadius: BorderRadius.circular(10),
           border: Border.all(
-            color: selected ? DshColors.accent : DshColors.border,
+            color: selected ? p.accent : p.border,
             width: selected ? 1.4 : 1,
           ),
         ),
@@ -1417,7 +1426,7 @@ class _ProtocolOptionCard extends StatelessWidget {
             Text(
               title,
               style: TextStyle(
-                color: selected ? DshColors.accent : DshColors.textPrimary,
+                color: selected ? p.accent : p.textPrimary,
                 fontSize: 12,
                 fontWeight: FontWeight.w600,
               ),
@@ -1426,8 +1435,8 @@ class _ProtocolOptionCard extends StatelessWidget {
             const SizedBox(height: 2),
             Text(
               subtitle,
-              style: const TextStyle(
-                color: DshColors.textTertiary,
+              style: TextStyle(
+                color: p.textTertiary,
                 fontSize: 10,
               ),
               overflow: TextOverflow.ellipsis,
@@ -1452,22 +1461,23 @@ class _SelectableModelChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final p = context.dsh;
     return InkWell(
       borderRadius: BorderRadius.circular(8),
       onTap: onTap,
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
         decoration: BoxDecoration(
-          color: selected ? DshColors.accentSoft : DshColors.bgBase,
+          color: selected ? p.accentSoft : p.bgBase,
           borderRadius: BorderRadius.circular(8),
           border: Border.all(
-            color: selected ? DshColors.accent : DshColors.border,
+            color: selected ? p.accent : p.border,
           ),
         ),
         child: Text(
           id,
           style: TextStyle(
-            color: selected ? DshColors.accent : DshColors.textPrimary,
+            color: selected ? p.accent : p.textPrimary,
             fontSize: 11.5,
             fontWeight: selected ? FontWeight.w600 : FontWeight.normal,
           ),

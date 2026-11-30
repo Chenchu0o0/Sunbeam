@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import '../../data/account_service.dart';
 import '../../data/sessions_provider.dart';
 import '../../theme/dsh_colors.dart';
+import '../../widgets/settings/appearance_settings_tab.dart';
 import '../../widgets/settings/models_settings_tab.dart';
 import '../../widgets/settings/plugins_settings_tab.dart';
 import '../../widgets/settings/remote_hosts_tab.dart';
@@ -25,6 +26,7 @@ class _SettingsPageState extends State<SettingsPage> {
     (icon: Icons.storage_outlined, label: '模型'),
     (icon: Icons.extension_outlined, label: '插件'),
     (icon: Icons.inventory_2_outlined, label: '归档会话'),
+    (icon: Icons.palette_outlined, label: '外观与光效'),
     (icon: Icons.person_outline_rounded, label: '账号与状态'),
   ];
 
@@ -36,10 +38,12 @@ class _SettingsPageState extends State<SettingsPage> {
 
   @override
   Widget build(BuildContext context) {
+    final p = context.dsh;
+
     return Scaffold(
-      backgroundColor: DshColors.bgSidebar,
+      backgroundColor: p.bgSidebar,
       appBar: AppBar(
-        backgroundColor: DshColors.bgSidebar,
+        backgroundColor: p.bgSidebar,
         title: const Text('设置'),
       ),
       body: Column(
@@ -61,13 +65,14 @@ class _SettingsPageState extends State<SettingsPage> {
               ],
             ),
           ),
-          const Divider(height: 1, color: DshColors.borderLight),
+          Divider(height: 1, color: p.borderLight),
           Expanded(
             child: switch (_selectedIndex) {
               0 => const RemoteHostsTab(),
               1 => const ModelsSettingsTab(),
               2 => const PluginsSettingsTab(),
               3 => const _ArchivedSessionsTab(),
+              4 => const AppearanceSettingsTab(),
               _ => const _AccountOverviewTab(),
             },
           ),
@@ -92,6 +97,8 @@ class _SettingsTabChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final p = context.dsh;
+
     return InkWell(
       borderRadius: BorderRadius.circular(10),
       onTap: onTap,
@@ -99,10 +106,10 @@ class _SettingsTabChip extends StatelessWidget {
         duration: const Duration(milliseconds: 160),
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
         decoration: BoxDecoration(
-          color: selected ? DshColors.bgBase : Colors.transparent,
+          color: selected ? p.bgBase : Colors.transparent,
           borderRadius: BorderRadius.circular(10),
           border: Border.all(
-            color: selected ? DshColors.border : Colors.transparent,
+            color: selected ? p.border : Colors.transparent,
           ),
         ),
         child: Row(
@@ -111,15 +118,13 @@ class _SettingsTabChip extends StatelessWidget {
             Icon(
               icon,
               size: 16,
-              color: selected ? DshColors.textPrimary : DshColors.textSecondary,
+              color: selected ? p.textPrimary : p.textSecondary,
             ),
             const SizedBox(width: 6),
             Text(
               label,
               style: TextStyle(
-                color: selected
-                    ? DshColors.textPrimary
-                    : DshColors.textSecondary,
+                color: selected ? p.textPrimary : p.textSecondary,
                 fontSize: 13,
                 fontWeight: selected ? FontWeight.w600 : FontWeight.normal,
               ),
@@ -162,12 +167,13 @@ class _ArchivedSessionsTabState extends State<_ArchivedSessionsTab> {
 
   @override
   Widget build(BuildContext context) {
+    final p = context.dsh;
     final provider = _provider;
     if (provider == null) {
-      return const Center(
+      return Center(
         child: Text(
           '请先在「远程主机」中连接桌面端主机',
-          style: TextStyle(color: DshColors.textSecondary, fontSize: 13),
+          style: TextStyle(color: p.textSecondary, fontSize: 13),
         ),
       );
     }
@@ -180,10 +186,10 @@ class _ArchivedSessionsTabState extends State<_ArchivedSessionsTab> {
           return const Center(child: CircularProgressIndicator());
         }
         if (list.isEmpty) {
-          return const Center(
+          return Center(
             child: Text(
               '没有已归档的会话',
-              style: TextStyle(color: DshColors.textSecondary, fontSize: 13),
+              style: TextStyle(color: p.textSecondary, fontSize: 13),
             ),
           );
         }
@@ -200,9 +206,9 @@ class _ArchivedSessionsTabState extends State<_ArchivedSessionsTab> {
             return Container(
               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
               decoration: BoxDecoration(
-                color: DshColors.bgBase,
+                color: p.bgBase,
                 borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: DshColors.border),
+                border: Border.all(color: p.border),
               ),
               child: Row(
                 children: [
@@ -212,8 +218,8 @@ class _ArchivedSessionsTabState extends State<_ArchivedSessionsTab> {
                       children: [
                         Text(
                           title,
-                          style: const TextStyle(
-                            color: DshColors.textPrimary,
+                          style: TextStyle(
+                            color: p.textPrimary,
                             fontSize: 14,
                             fontWeight: FontWeight.w500,
                           ),
@@ -223,8 +229,8 @@ class _ArchivedSessionsTabState extends State<_ArchivedSessionsTab> {
                         Text(
                           DateFormat('yyyy-MM-dd HH:mm')
                               .format(s.updatedAt.toLocal()),
-                          style: const TextStyle(
-                            color: DshColors.textTertiary,
+                          style: TextStyle(
+                            color: p.textTertiary,
                             fontSize: 11,
                           ),
                         ),
@@ -257,6 +263,7 @@ class _AccountOverviewTab extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final p = context.dsh;
     final account = context.watch<AccountService>();
     final user = account.currentUser;
     final host = account.connectedHost;
@@ -268,21 +275,21 @@ class _AccountOverviewTab extends StatelessWidget {
         Container(
           padding: const EdgeInsets.all(16),
           decoration: BoxDecoration(
-            color: DshColors.bgBase,
+            color: p.bgBase,
             borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: DshColors.border),
+            border: Border.all(color: p.border),
           ),
           child: Row(
             children: [
               CircleAvatar(
                 radius: 22,
-                backgroundColor: DshColors.accentSoft,
+                backgroundColor: p.accentSoft,
                 child: Text(
                   (user?.account.isNotEmpty ?? false)
                       ? user!.account[0].toUpperCase()
                       : '晴',
-                  style: const TextStyle(
-                    color: DshColors.accent,
+                  style: TextStyle(
+                    color: p.accent,
                     fontSize: 18,
                     fontWeight: FontWeight.w600,
                   ),
@@ -295,8 +302,8 @@ class _AccountOverviewTab extends StatelessWidget {
                   children: [
                     Text(
                       user?.account ?? '未登录远程账号',
-                      style: const TextStyle(
-                        color: DshColors.textPrimary,
+                      style: TextStyle(
+                        color: p.textPrimary,
                         fontSize: 15,
                         fontWeight: FontWeight.w600,
                       ),
@@ -304,8 +311,8 @@ class _AccountOverviewTab extends StatelessWidget {
                     const SizedBox(height: 3),
                     Text(
                       '服务器：${account.serverUrl}',
-                      style: const TextStyle(
-                        color: DshColors.textSecondary,
+                      style: TextStyle(
+                        color: p.textSecondary,
                         fontSize: 12,
                       ),
                     ),
@@ -319,17 +326,17 @@ class _AccountOverviewTab extends StatelessWidget {
         Container(
           padding: const EdgeInsets.all(16),
           decoration: BoxDecoration(
-            color: DshColors.bgBase,
+            color: p.bgBase,
             borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: DshColors.border),
+            border: Border.all(color: p.border),
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text(
+              Text(
                 '当前远程连接',
                 style: TextStyle(
-                  color: DshColors.textSecondary,
+                  color: p.textSecondary,
                   fontSize: 12,
                   fontWeight: FontWeight.w600,
                 ),
@@ -339,8 +346,8 @@ class _AccountOverviewTab extends StatelessWidget {
                 host != null
                     ? '主机：${account.displayNameForHost(host)} (${host.platform})'
                     : '未连接任何主机',
-                style: const TextStyle(
-                  color: DshColors.textPrimary,
+                style: TextStyle(
+                  color: p.textPrimary,
                   fontSize: 14,
                 ),
               ),
@@ -348,8 +355,8 @@ class _AccountOverviewTab extends StatelessWidget {
                 const SizedBox(height: 4),
                 Text(
                   '链路：${connState.phase.name}${connState.transport != null ? ' via ${connState.transport}' : ''}',
-                  style: const TextStyle(
-                    color: DshColors.textSecondary,
+                  style: TextStyle(
+                    color: p.textSecondary,
                     fontSize: 12,
                   ),
                 ),

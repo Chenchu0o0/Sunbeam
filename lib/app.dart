@@ -1,7 +1,9 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
+import 'package:provider/provider.dart';
 import 'data/account_service.dart';
+import 'data/theme_controller.dart';
 import 'pages/chat/chat_page.dart';
 import 'pages/onboarding/qr_pairing_page.dart';
 import 'pages/settings/settings_page.dart';
@@ -80,10 +82,14 @@ class _DshSunlitAppState extends State<DshSunlitApp>
 
   @override
   Widget build(BuildContext context) {
+    final themeController = context.watch<ThemeController>();
+
     return MaterialApp.router(
       title: 'Dsh Sunlit',
       debugShowCheckedModeBanner: false,
       theme: DshTheme.lightTheme,
+      darkTheme: DshTheme.darkTheme,
+      themeMode: themeController.themeMode,
       routerConfig: _router,
     );
   }

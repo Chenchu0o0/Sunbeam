@@ -28,17 +28,18 @@ class _DshToolCardState extends State<DshToolCard> {
 
   @override
   Widget build(BuildContext context) {
+    final p = context.dsh;
     final tc = widget.toolCall;
-    final (statusColor, statusLabel) = _getStatusInfo(tc.status);
+    final (statusColor, statusLabel) = _getStatusInfo(p, tc.status);
     final decodedArgs = _decodeArguments(tc.arguments);
     final resultText = tc.resultText;
     final failureText = tc.failure?.reason ?? tc.failure?.code;
 
     return Container(
       decoration: BoxDecoration(
-        color: DshColors.bgSurface,
+        color: p.bgSurface,
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: DshColors.border),
+        border: Border.all(color: p.border),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -65,8 +66,8 @@ class _DshToolCardState extends State<DshToolCard> {
                       children: [
                         Text(
                           tc.name,
-                          style: const TextStyle(
-                            color: DshColors.textPrimary,
+                          style: TextStyle(
+                            color: p.textPrimary,
                             fontSize: 14,
                             fontWeight: FontWeight.w600,
                           ),
@@ -87,9 +88,9 @@ class _DshToolCardState extends State<DshToolCard> {
                   AnimatedRotation(
                     turns: _isExpanded ? 0.5 : 0,
                     duration: const Duration(milliseconds: 200),
-                    child: const Icon(
+                    child: Icon(
                       Icons.expand_more_rounded,
-                      color: DshColors.textTertiary,
+                      color: p.textTertiary,
                       size: 20,
                     ),
                   ),
@@ -98,21 +99,17 @@ class _DshToolCardState extends State<DshToolCard> {
             ),
           ),
           if (_isExpanded) ...[
-            const Divider(
-              height: 1,
-              thickness: 1,
-              color: DshColors.border,
-            ),
+            Divider(height: 1, thickness: 1, color: p.border),
             Padding(
               padding: const EdgeInsets.all(14),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   if (tc.arguments.trim().isNotEmpty) ...[
-                    const Text(
+                    Text(
                       '输入参数',
                       style: TextStyle(
-                        color: DshColors.textSecondary,
+                        color: p.textSecondary,
                         fontSize: 11,
                         fontWeight: FontWeight.w600,
                       ),
@@ -125,10 +122,10 @@ class _DshToolCardState extends State<DshToolCard> {
                     const SizedBox(height: 14),
                   ],
                   if (resultText.isNotEmpty) ...[
-                    const Text(
+                    Text(
                       '输出',
                       style: TextStyle(
-                        color: DshColors.textSecondary,
+                        color: p.textSecondary,
                         fontSize: 11,
                         fontWeight: FontWeight.w600,
                       ),
@@ -165,7 +162,7 @@ class _DshToolCardState extends State<DshToolCard> {
                     width: double.infinity,
                     height: 4,
                     decoration: BoxDecoration(
-                      color: DshColors.bgElevated,
+                      color: p.bgElevated,
                       borderRadius: BorderRadius.circular(2),
                     ),
                     child: _StatusBar(status: tc.status),
@@ -179,7 +176,7 @@ class _DshToolCardState extends State<DshToolCard> {
     );
   }
 
-  (Color, String) _getStatusInfo(ToolStatus status) {
+  (Color, String) _getStatusInfo(DshPalette p, ToolStatus status) {
     return switch (status) {
       ToolStatus.streaming => (DshColors.toolRunning, '准备参数…'),
       ToolStatus.running => (DshColors.toolRunning, '执行中…'),
@@ -187,7 +184,7 @@ class _DshToolCardState extends State<DshToolCard> {
       ToolStatus.succeeded => (DshColors.toolSuccess, '成功'),
       ToolStatus.failed => (DshColors.toolError, '失败'),
       ToolStatus.denied => (DshColors.toolError, '已拒绝'),
-      ToolStatus.cancelled => (DshColors.textTertiary, '已取消'),
+      ToolStatus.cancelled => (p.textTertiary, '已取消'),
     };
   }
 }
@@ -199,12 +196,13 @@ class _InputDisplay extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final p = context.dsh;
     final entries = input.entries.toList();
 
     if (entries.isEmpty) {
-      return const Text(
+      return Text(
         '无参数',
-        style: TextStyle(color: DshColors.textTertiary, fontSize: 12),
+        style: TextStyle(color: p.textTertiary, fontSize: 12),
       );
     }
 
@@ -221,8 +219,8 @@ class _InputDisplay extends StatelessWidget {
                 width: 90,
                 child: Text(
                   '${e.key}:',
-                  style: const TextStyle(
-                    color: DshColors.textSecondary,
+                  style: TextStyle(
+                    color: p.textSecondary,
                     fontSize: 11,
                     fontWeight: FontWeight.w500,
                     fontFamily: 'monospace',
@@ -234,8 +232,8 @@ class _InputDisplay extends StatelessWidget {
               Expanded(
                 child: SelectableText(
                   value,
-                  style: const TextStyle(
-                    color: DshColors.textPrimary,
+                  style: TextStyle(
+                    color: p.textPrimary,
                     fontSize: 11,
                     fontFamily: 'monospace',
                     height: 1.4,
@@ -274,18 +272,19 @@ class _CodeBlock extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final p = context.dsh;
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(10),
       decoration: BoxDecoration(
-        color: DshColors.bgElevated,
+        color: p.bgElevated,
         borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: DshColors.border),
+        border: Border.all(color: p.border),
       ),
       child: SelectableText(
         text,
-        style: const TextStyle(
-          color: DshColors.textPrimary,
+        style: TextStyle(
+          color: p.textPrimary,
           fontSize: 11,
           fontFamily: 'monospace',
           height: 1.5,
@@ -343,12 +342,13 @@ class _StatusBarState extends State<_StatusBar>
 
   @override
   Widget build(BuildContext context) {
+    final p = context.dsh;
     final color = switch (widget.status) {
       ToolStatus.streaming || ToolStatus.running => DshColors.toolRunning,
       ToolStatus.awaitingApproval => DshColors.toolWarning,
       ToolStatus.succeeded => DshColors.toolSuccess,
       ToolStatus.failed || ToolStatus.denied => DshColors.toolError,
-      ToolStatus.cancelled => DshColors.textTertiary,
+      ToolStatus.cancelled => p.textTertiary,
     };
 
     if (_isActive) {

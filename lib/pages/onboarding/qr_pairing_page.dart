@@ -200,6 +200,7 @@ class _QrPairingPageState extends State<QrPairingPage> {
 
   @override
   Widget build(BuildContext context) {
+    final p = context.dsh;
     final stepIdx = switch (_step) {
       _PairingStep.scan => 0,
       _PairingStep.confirmHost => 1,
@@ -207,9 +208,9 @@ class _QrPairingPageState extends State<QrPairingPage> {
     };
 
     return Scaffold(
-      backgroundColor: DshColors.bgSidebar,
+      backgroundColor: p.bgSidebar,
       appBar: AppBar(
-        backgroundColor: DshColors.bgSidebar,
+        backgroundColor: p.bgSidebar,
         title: const Text('配对桌面端'),
       ),
       body: SafeArea(
@@ -223,9 +224,9 @@ class _QrPairingPageState extends State<QrPairingPage> {
               AnimatedSwitcher(
                 duration: const Duration(milliseconds: 220),
                 child: switch (_step) {
-                  _PairingStep.scan => _buildScanStep(),
-                  _PairingStep.confirmHost => _buildConfirmStep(),
-                  _PairingStep.showCode => _buildShowCodeStep(),
+                  _PairingStep.scan => _buildScanStep(p),
+                  _PairingStep.confirmHost => _buildConfirmStep(p),
+                  _PairingStep.showCode => _buildShowCodeStep(p),
                 },
               ),
               if (_error != null) ...[
@@ -256,17 +257,17 @@ class _QrPairingPageState extends State<QrPairingPage> {
     );
   }
 
-  Widget _buildScanStep() {
+  Widget _buildScanStep(DshPalette p) {
     return Container(
       key: const ValueKey('step_scan'),
       padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
-        color: DshColors.bgBase,
+        color: p.bgBase,
         borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: DshColors.border),
+        border: Border.all(color: p.border),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withValues(alpha: 0.04),
+            color: Colors.black.withValues(alpha: p.isDark ? 0.25 : 0.04),
             blurRadius: 16,
             offset: const Offset(0, 6),
           ),
@@ -275,18 +276,18 @@ class _QrPairingPageState extends State<QrPairingPage> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const Text(
+          Text(
             '扫描桌面端配对二维码',
             style: TextStyle(
-              color: DshColors.textPrimary,
+              color: p.textPrimary,
               fontSize: 17,
               fontWeight: FontWeight.w600,
             ),
           ),
           const SizedBox(height: 6),
-          const Text(
+          Text(
             '在电脑端 DeepSeek Harness 左下角点击 Remote 生成配对码，对准下方取景框扫描。',
-            style: TextStyle(color: DshColors.textSecondary, fontSize: 13),
+            style: TextStyle(color: p.textSecondary, fontSize: 13),
           ),
           const SizedBox(height: 16),
           ClipRRect(
@@ -300,15 +301,15 @@ class _QrPairingPageState extends State<QrPairingPage> {
                     controller: _scannerController,
                     onDetect: _onBarcodeDetect,
                     errorBuilder: (context, error) => Container(
-                      color: DshColors.bgElevated,
+                      color: p.bgElevated,
                       alignment: Alignment.center,
                       padding: const EdgeInsets.all(24),
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          const Icon(
+                          Icon(
                             Icons.videocam_off_outlined,
-                            color: DshColors.textTertiary,
+                            color: p.textTertiary,
                             size: 40,
                           ),
                           const SizedBox(height: 12),
@@ -318,8 +319,8 @@ class _QrPairingPageState extends State<QrPairingPage> {
                                 ? '未获得相机权限，请在系统设置中开启相机，或在下方粘贴配对链接。'
                                 : '相机暂不可用，请直接在下方粘贴配对链接。',
                             textAlign: TextAlign.center,
-                            style: const TextStyle(
-                              color: DshColors.textSecondary,
+                            style: TextStyle(
+                              color: p.textSecondary,
                               fontSize: 13,
                             ),
                           ),
@@ -328,11 +329,13 @@ class _QrPairingPageState extends State<QrPairingPage> {
                     ),
                   ),
                   IgnorePointer(
-                    child: CustomPaint(painter: _ScannerFramePainter()),
+                    child: CustomPaint(
+                      painter: _ScannerFramePainter(accent: p.accent),
+                    ),
                   ),
                   if (_isBusy)
                     Container(
-                      color: Colors.white.withValues(alpha: 0.72),
+                      color: p.bgBase.withValues(alpha: 0.72),
                       alignment: Alignment.center,
                       child: const CircularProgressIndicator(),
                     ),
@@ -341,10 +344,10 @@ class _QrPairingPageState extends State<QrPairingPage> {
             ),
           ),
           const SizedBox(height: 18),
-          const Text(
+          Text(
             '或粘贴配对链接 / JSON',
             style: TextStyle(
-              color: DshColors.textSecondary,
+              color: p.textSecondary,
               fontSize: 12,
               fontWeight: FontWeight.w500,
             ),
@@ -356,7 +359,7 @@ class _QrPairingPageState extends State<QrPairingPage> {
                 child: TextField(
                   controller: _manualController,
                   enabled: !_isBusy,
-                  style: const TextStyle(fontSize: 13),
+                  style: TextStyle(fontSize: 13, color: p.textPrimary),
                   decoration: const InputDecoration(
                     hintText: 'https://.../pair#v1....',
                     contentPadding: EdgeInsets.symmetric(
@@ -380,7 +383,7 @@ class _QrPairingPageState extends State<QrPairingPage> {
     );
   }
 
-  Widget _buildConfirmStep() {
+  Widget _buildConfirmStep(DshPalette p) {
     final offer = _offer!;
     final fingerprint = formatPairingFingerprint(offer.host.fingerprint);
 
@@ -388,12 +391,12 @@ class _QrPairingPageState extends State<QrPairingPage> {
       key: const ValueKey('step_confirm'),
       padding: const EdgeInsets.all(20),
       decoration: BoxDecoration(
-        color: DshColors.bgBase,
+        color: p.bgBase,
         borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: DshColors.border),
+        border: Border.all(color: p.border),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withValues(alpha: 0.04),
+            color: Colors.black.withValues(alpha: p.isDark ? 0.25 : 0.04),
             blurRadius: 16,
             offset: const Offset(0, 6),
           ),
@@ -408,12 +411,12 @@ class _QrPairingPageState extends State<QrPairingPage> {
                 width: 44,
                 height: 44,
                 decoration: BoxDecoration(
-                  color: DshColors.accentSoft,
+                  color: p.accentSoft,
                   borderRadius: BorderRadius.circular(12),
                 ),
-                child: const Icon(
+                child: Icon(
                   Icons.desktop_windows_rounded,
-                  color: DshColors.accent,
+                  color: p.accent,
                   size: 22,
                 ),
               ),
@@ -424,8 +427,8 @@ class _QrPairingPageState extends State<QrPairingPage> {
                   children: [
                     Text(
                       offer.host.name,
-                      style: const TextStyle(
-                        color: DshColors.textPrimary,
+                      style: TextStyle(
+                        color: p.textPrimary,
                         fontSize: 17,
                         fontWeight: FontWeight.w600,
                       ),
@@ -433,8 +436,8 @@ class _QrPairingPageState extends State<QrPairingPage> {
                     const SizedBox(height: 2),
                     Text(
                       '${offer.host.platform} · ${offer.origin.host}',
-                      style: const TextStyle(
-                        color: DshColors.textSecondary,
+                      style: TextStyle(
+                        color: p.textSecondary,
                         fontSize: 12,
                       ),
                     ),
@@ -444,10 +447,10 @@ class _QrPairingPageState extends State<QrPairingPage> {
             ],
           ),
           const SizedBox(height: 18),
-          const Text(
+          Text(
             '安全指纹（请与电脑端核对一致）',
             style: TextStyle(
-              color: DshColors.textSecondary,
+              color: p.textSecondary,
               fontSize: 12,
               fontWeight: FontWeight.w500,
             ),
@@ -456,14 +459,14 @@ class _QrPairingPageState extends State<QrPairingPage> {
           Container(
             padding: const EdgeInsets.all(14),
             decoration: BoxDecoration(
-              color: DshColors.bgElevated,
+              color: p.bgElevated,
               borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: DshColors.border),
+              border: Border.all(color: p.border),
             ),
             child: SelectableText(
               fingerprint,
-              style: const TextStyle(
-                color: DshColors.textPrimary,
+              style: TextStyle(
+                color: p.textPrimary,
                 fontSize: 13,
                 fontFamily: 'monospace',
                 height: 1.6,
@@ -494,7 +497,7 @@ class _QrPairingPageState extends State<QrPairingPage> {
     );
   }
 
-  Widget _buildShowCodeStep() {
+  Widget _buildShowCodeStep(DshPalette p) {
     final pairing = _activePairing!;
     final code = pairing.verificationCode;
     final formatted = code.length == 8
@@ -512,12 +515,12 @@ class _QrPairingPageState extends State<QrPairingPage> {
       key: const ValueKey('step_code'),
       padding: const EdgeInsets.all(24),
       decoration: BoxDecoration(
-        color: DshColors.bgBase,
+        color: p.bgBase,
         borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: DshColors.border),
+        border: Border.all(color: p.border),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withValues(alpha: 0.04),
+            color: Colors.black.withValues(alpha: p.isDark ? 0.25 : 0.04),
             blurRadius: 16,
             offset: const Offset(0, 6),
           ),
@@ -528,21 +531,21 @@ class _QrPairingPageState extends State<QrPairingPage> {
           Container(
             width: 52,
             height: 52,
-            decoration: const BoxDecoration(
-              color: DshColors.accentSoft,
+            decoration: BoxDecoration(
+              color: p.accentSoft,
               shape: BoxShape.circle,
             ),
-            child: const Icon(
+            child: Icon(
               Icons.verified_user_outlined,
-              color: DshColors.accent,
+              color: p.accent,
               size: 26,
             ),
           ),
           const SizedBox(height: 16),
-          const Text(
+          Text(
             '在桌面端输入此验证码',
             style: TextStyle(
-              color: DshColors.textPrimary,
+              color: p.textPrimary,
               fontSize: 18,
               fontWeight: FontWeight.w600,
             ),
@@ -552,17 +555,17 @@ class _QrPairingPageState extends State<QrPairingPage> {
             width: double.infinity,
             padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 18),
             decoration: BoxDecoration(
-              color: DshColors.accentSoft,
+              color: p.accentSoft,
               borderRadius: BorderRadius.circular(14),
               border: Border.all(
-                color: DshColors.accent.withValues(alpha: 0.35),
+                color: p.accent.withValues(alpha: 0.35),
               ),
             ),
             child: Text(
               formatted,
               textAlign: TextAlign.center,
-              style: const TextStyle(
-                color: DshColors.accent,
+              style: TextStyle(
+                color: p.accent,
                 fontSize: 34,
                 fontWeight: FontWeight.w700,
                 fontFamily: 'monospace',
@@ -583,8 +586,8 @@ class _QrPairingPageState extends State<QrPairingPage> {
               Flexible(
                 child: Text(
                   stateText,
-                  style: const TextStyle(
-                    color: DshColors.textSecondary,
+                  style: TextStyle(
+                    color: p.textSecondary,
                     fontSize: 13,
                   ),
                 ),
@@ -609,6 +612,7 @@ class _StepIndicator extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final p = context.dsh;
     const labels = ['扫描二维码', '核对电脑', '输入验证码'];
     return Row(
       children: [
@@ -620,9 +624,7 @@ class _StepIndicator extends StatelessWidget {
                   duration: const Duration(milliseconds: 200),
                   height: 4,
                   decoration: BoxDecoration(
-                    color: i <= currentStep
-                        ? DshColors.accent
-                        : DshColors.border,
+                    color: i <= currentStep ? p.accent : p.border,
                     borderRadius: BorderRadius.circular(2),
                   ),
                 ),
@@ -630,9 +632,7 @@ class _StepIndicator extends StatelessWidget {
                 Text(
                   labels[i],
                   style: TextStyle(
-                    color: i <= currentStep
-                        ? DshColors.accent
-                        : DshColors.textTertiary,
+                    color: i <= currentStep ? p.accent : p.textTertiary,
                     fontSize: 11,
                     fontWeight:
                         i == currentStep ? FontWeight.w600 : FontWeight.normal,
@@ -649,6 +649,10 @@ class _StepIndicator extends StatelessWidget {
 }
 
 class _ScannerFramePainter extends CustomPainter {
+  final Color accent;
+
+  const _ScannerFramePainter({required this.accent});
+
   @override
   void paint(Canvas canvas, Size size) {
     final overlay = Paint()..color = Colors.black.withValues(alpha: 0.28);
@@ -664,7 +668,7 @@ class _ScannerFramePainter extends CustomPainter {
     canvas.drawPath(path, overlay);
 
     final cornerPaint = Paint()
-      ..color = DshColors.accent
+      ..color = accent
       ..style = PaintingStyle.stroke
       ..strokeWidth = 3.5
       ..strokeCap = StrokeCap.round;

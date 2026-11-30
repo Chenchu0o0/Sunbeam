@@ -3,27 +3,34 @@ import '../../theme/dsh_colors.dart';
 
 class DshBrandMark extends StatelessWidget {
   final double size;
-  final Color color;
+  final Color? color;
+  final Color? eyeColor;
 
   const DshBrandMark({
     super.key,
     this.size = 24,
-    this.color = DshColors.textPrimary,
+    this.color,
+    this.eyeColor,
   });
 
   @override
   Widget build(BuildContext context) {
+    final p = context.dsh;
     return CustomPaint(
       size: Size.square(size),
-      painter: _WhalePainter(color: color),
+      painter: _WhalePainter(
+        color: color ?? p.textPrimary,
+        eyeColor: eyeColor ?? p.bgBase,
+      ),
     );
   }
 }
 
 class _WhalePainter extends CustomPainter {
   final Color color;
+  final Color eyeColor;
 
-  const _WhalePainter({required this.color});
+  const _WhalePainter({required this.color, required this.eyeColor});
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -49,14 +56,15 @@ class _WhalePainter extends CustomPainter {
     canvas.drawPath(body, paint);
 
     final eyePaint = Paint()
-      ..color = DshColors.bgBase
+      ..color = eyeColor
       ..style = PaintingStyle.fill
       ..isAntiAlias = true;
     canvas.drawCircle(Offset(w * 0.30, h * 0.48), w * 0.055, eyePaint);
   }
 
   @override
-  bool shouldRepaint(_WhalePainter oldDelegate) => oldDelegate.color != color;
+  bool shouldRepaint(_WhalePainter oldDelegate) =>
+      oldDelegate.color != color || oldDelegate.eyeColor != eyeColor;
 }
 
 class DshBrandHeader extends StatelessWidget {
@@ -64,15 +72,17 @@ class DshBrandHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final p = context.dsh;
+
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        const DshBrandMark(size: 24, color: DshColors.textPrimary),
+        DshBrandMark(size: 24, color: p.textPrimary, eyeColor: p.bgSidebar),
         const SizedBox(width: 8),
-        const Text(
+        Text(
           'deepseek',
           style: TextStyle(
-            color: DshColors.textPrimary,
+            color: p.textPrimary,
             fontSize: 18,
             fontWeight: FontWeight.w700,
             letterSpacing: -0.4,
@@ -82,13 +92,13 @@ class DshBrandHeader extends StatelessWidget {
         Container(
           padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
           decoration: BoxDecoration(
-            color: DshColors.textPrimary,
+            color: p.textPrimary,
             borderRadius: BorderRadius.circular(5),
           ),
-          child: const Text(
+          child: Text(
             'HARNESS',
             style: TextStyle(
-              color: Colors.white,
+              color: p.bgBase,
               fontSize: 9,
               fontWeight: FontWeight.w700,
               letterSpacing: 0.8,

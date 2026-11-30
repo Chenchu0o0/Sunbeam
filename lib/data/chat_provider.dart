@@ -25,6 +25,7 @@ class ChatProvider extends ChangeNotifier {
       const [];
   String? _defaultPermissionPreset;
   String? _permissionPresetOverride;
+  List<SkillInfo> _skills = const [];
 
   ChatProvider({
     required this.client,
@@ -67,6 +68,7 @@ class ChatProvider extends ChangeNotifier {
       _permissionPresetOverride ??
       _transcript.projections.permissionPreset ??
       _defaultPermissionPreset;
+  List<SkillInfo> get skills => _skills;
 
   bool get isConnected {
     final state = _transcript.connectionState;
@@ -149,6 +151,12 @@ class ChatProvider extends ChangeNotifier {
         _defaultPermissionPreset = catalog.defaultPreset;
       } catch (e) {
         debugPrint('[ChatProvider] permissionPresets failed: $e');
+      }
+
+      try {
+        _skills = await client.listSkills(sessionId);
+      } catch (e) {
+        debugPrint('[ChatProvider] listSkills failed: $e');
       }
     } finally {
       if (!_disposed) {
@@ -251,6 +259,51 @@ class ChatProvider extends ChangeNotifier {
       if (!_disposed) {
         _permissionPresetOverride = prev;
         _errorMessage = '切换权限失败: $e';
+        notifyListeners();
+      }
+    }
+  }
+
+  Future<CommandResult?> executeSlashCommand(String line) async {
+    final trimmed = line.trim();
+    if (trimmed.isEmpty || _disposed) return null;
+
+    _isSending = true;
+    _errorMessage = null;
+    notifyListeners();
+
+    try {
+      return await client.executeCommand(sessionId, trimmed);
+    } catch (e) {
+      if (!_disposed) {
+        _errorMessage = '执行命令失败: $e';
+      }
+      rethrow;
+    } finally {
+      if (!_disposed) {
+        _isSending = false;
+        notifyListeners();
+      }
+    }
+  }
+
+  Future<void> steerQueuedPrompt(String itemId) async {
+    try {
+      await client.updateQueue(sessionId, itemId, steer: true);
+    } catch (e) {
+      if (!_disposed) {
+        _errorMessage = '插队发送失败: $e';
+        notifyListeners();
+      }
+    }
+  }
+
+  Future<void> removeQueuedPrompt(String itemId) async {
+    try {
+      await client.updateQueue(sessionId, itemId, remove: true);
+    } catch (e) {
+      if (!_disposed) {
+        _errorMessage = '取消排队失败: $e';
         notifyListeners();
       }
     }

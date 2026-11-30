@@ -47,15 +47,16 @@ class _ApprovalBannerState extends State<ApprovalBanner> {
 
   @override
   Widget build(BuildContext context) {
+    final p = context.dsh;
     final description = widget.request.describe('zh');
     final details = widget.request.raw;
 
     return Container(
       margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
       decoration: BoxDecoration(
-        color: DshColors.toolRunning.withValues(alpha: 0.08),
+        color: DshColors.toolRunning.withValues(alpha: 0.10),
         border: Border.all(
-          color: DshColors.toolRunning.withValues(alpha: 0.3),
+          color: DshColors.toolRunning.withValues(alpha: 0.35),
           width: 1,
         ),
         borderRadius: BorderRadius.circular(10),
@@ -99,8 +100,8 @@ class _ApprovalBannerState extends State<ApprovalBanner> {
                       const SizedBox(height: 2),
                       Text(
                         widget.request.toolName,
-                        style: const TextStyle(
-                          color: DshColors.textPrimary,
+                        style: TextStyle(
+                          color: p.textPrimary,
                           fontSize: 14,
                           fontWeight: FontWeight.w500,
                         ),
@@ -109,8 +110,8 @@ class _ApprovalBannerState extends State<ApprovalBanner> {
                         const SizedBox(height: 4),
                         Text(
                           description,
-                          style: const TextStyle(
-                            color: DshColors.textSecondary,
+                          style: TextStyle(
+                            color: p.textSecondary,
                             fontSize: 12,
                           ),
                           maxLines: 3,
@@ -128,7 +129,7 @@ class _ApprovalBannerState extends State<ApprovalBanner> {
                       _isExpanded
                           ? Icons.expand_less_rounded
                           : Icons.expand_more_rounded,
-                      color: DshColors.textTertiary,
+                      color: p.textTertiary,
                       size: 20,
                     ),
                   ),
@@ -188,6 +189,7 @@ class _InputDetails extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final p = context.dsh;
     final entries = input.entries.take(6).toList();
     final hasMore = input.length > 6;
 
@@ -203,8 +205,8 @@ class _InputDetails extends StatelessWidget {
                     width: 88,
                     child: Text(
                       '${e.key}:',
-                      style: const TextStyle(
-                        color: DshColors.textSecondary,
+                      style: TextStyle(
+                        color: p.textSecondary,
                         fontSize: 11,
                         fontWeight: FontWeight.w500,
                       ),
@@ -215,8 +217,8 @@ class _InputDetails extends StatelessWidget {
                   Expanded(
                     child: Text(
                       _formatValue(e.value),
-                      style: const TextStyle(
-                        color: DshColors.textTertiary,
+                      style: TextStyle(
+                        color: p.textTertiary,
                         fontSize: 11,
                         fontFamily: 'monospace',
                       ),
@@ -232,8 +234,8 @@ class _InputDetails extends StatelessWidget {
             padding: const EdgeInsets.only(top: 4),
             child: Text(
               '+ ${input.length - 6} 更多字段',
-              style: const TextStyle(
-                color: DshColors.textTertiary,
+              style: TextStyle(
+                color: p.textTertiary,
                 fontSize: 11,
               ),
             ),

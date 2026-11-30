@@ -17,6 +17,7 @@ class _ToolGroupCardState extends State<ToolGroupCard> {
 
   @override
   Widget build(BuildContext context) {
+    final p = context.dsh;
     final tools = widget.tools;
     if (tools.length == 1) {
       return DshToolCard(
@@ -63,9 +64,9 @@ class _ToolGroupCardState extends State<ToolGroupCard> {
 
     return Container(
       decoration: BoxDecoration(
-        color: DshColors.bgSurface,
+        color: p.bgSurface,
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: DshColors.border),
+        border: Border.all(color: p.border),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -102,8 +103,8 @@ class _ToolGroupCardState extends State<ToolGroupCard> {
                       children: [
                         Text(
                           summary,
-                          style: const TextStyle(
-                            color: DshColors.textPrimary,
+                          style: TextStyle(
+                            color: p.textPrimary,
                             fontSize: 13,
                             fontWeight: FontWeight.w600,
                           ),
@@ -112,8 +113,8 @@ class _ToolGroupCardState extends State<ToolGroupCard> {
                         const SizedBox(height: 2),
                         Text(
                           namesPreview,
-                          style: const TextStyle(
-                            color: DshColors.textTertiary,
+                          style: TextStyle(
+                            color: p.textTertiary,
                             fontSize: 11,
                             fontFamily: 'monospace',
                           ),
@@ -126,7 +127,7 @@ class _ToolGroupCardState extends State<ToolGroupCard> {
                     _expanded
                         ? Icons.expand_less_rounded
                         : Icons.expand_more_rounded,
-                    color: DshColors.textTertiary,
+                    color: p.textTertiary,
                     size: 20,
                   ),
                 ],
@@ -134,7 +135,7 @@ class _ToolGroupCardState extends State<ToolGroupCard> {
             ),
           ),
           if (_expanded) ...[
-            const Divider(height: 1, thickness: 1, color: DshColors.border),
+            Divider(height: 1, thickness: 1, color: p.border),
             Padding(
               padding: const EdgeInsets.all(10),
               child: Column(

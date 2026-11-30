@@ -80,15 +80,16 @@ class _PluginsSettingsTabState extends State<PluginsSettingsTab> {
 
   @override
   Widget build(BuildContext context) {
+    final p = context.dsh;
     final client = context.watch<AccountService>().activeClient;
     if (client == null) {
-      return const Center(
+      return Center(
         child: Padding(
-          padding: EdgeInsets.all(24),
+          padding: const EdgeInsets.all(24),
           child: Text(
             '请先在「远程主机」中连接 Windows 桌面端，即可同步查看并管理桌面端已安装的插件。',
             textAlign: TextAlign.center,
-            style: TextStyle(color: DshColors.textSecondary, fontSize: 13),
+            style: TextStyle(color: p.textSecondary, fontSize: 13),
           ),
         ),
       );
@@ -105,11 +106,11 @@ class _PluginsSettingsTabState extends State<PluginsSettingsTab> {
         children: [
           Row(
             children: [
-              const Expanded(
+              Expanded(
                 child: Text(
                   '桌面端已安装插件',
                   style: TextStyle(
-                    color: DshColors.textSecondary,
+                    color: p.textSecondary,
                     fontSize: 13,
                     fontWeight: FontWeight.w600,
                   ),
@@ -117,10 +118,10 @@ class _PluginsSettingsTabState extends State<PluginsSettingsTab> {
               ),
               IconButton(
                 onPressed: _load,
-                icon: const Icon(
+                icon: Icon(
                   Icons.refresh_rounded,
                   size: 18,
-                  color: DshColors.textSecondary,
+                  color: p.textSecondary,
                 ),
               ),
             ],
@@ -137,14 +138,14 @@ class _PluginsSettingsTabState extends State<PluginsSettingsTab> {
             Container(
               padding: const EdgeInsets.all(24),
               decoration: BoxDecoration(
-                color: DshColors.bgBase,
+                color: p.bgBase,
                 borderRadius: BorderRadius.circular(14),
-                border: Border.all(color: DshColors.border),
+                border: Border.all(color: p.border),
               ),
-              child: const Text(
+              child: Text(
                 '桌面端暂未返回插件包列表（请确认桌面端运行的是 0.2.x 版本）。',
                 textAlign: TextAlign.center,
-                style: TextStyle(color: DshColors.textSecondary, fontSize: 13),
+                style: TextStyle(color: p.textSecondary, fontSize: 13),
               ),
             )
           else
@@ -177,15 +178,16 @@ class _BundleCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final p = context.dsh;
     final title = bundle.title('zh');
     final summary = bundle.summary('zh');
 
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: DshColors.bgBase,
+        color: p.bgBase,
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: DshColors.border),
+        border: Border.all(color: p.border),
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -199,8 +201,8 @@ class _BundleCard extends StatelessWidget {
                     Flexible(
                       child: Text(
                         title,
-                        style: const TextStyle(
-                          color: DshColors.textPrimary,
+                        style: TextStyle(
+                          color: p.textPrimary,
                           fontSize: 14,
                           fontWeight: FontWeight.w600,
                         ),
@@ -211,8 +213,8 @@ class _BundleCard extends StatelessWidget {
                       const SizedBox(width: 6),
                       Text(
                         'v${bundle.version}',
-                        style: const TextStyle(
-                          color: DshColors.textTertiary,
+                        style: TextStyle(
+                          color: p.textTertiary,
                           fontSize: 11,
                           fontFamily: 'monospace',
                         ),
@@ -226,13 +228,13 @@ class _BundleCard extends StatelessWidget {
                           vertical: 1,
                         ),
                         decoration: BoxDecoration(
-                          color: DshColors.accentSoft,
+                          color: p.accentSoft,
                           borderRadius: BorderRadius.circular(4),
                         ),
-                        child: const Text(
+                        child: Text(
                           '官方',
                           style: TextStyle(
-                            color: DshColors.accent,
+                            color: p.accent,
                             fontSize: 10,
                             fontWeight: FontWeight.w500,
                           ),
@@ -245,8 +247,8 @@ class _BundleCard extends StatelessWidget {
                   const SizedBox(height: 2),
                   Text(
                     bundle.name,
-                    style: const TextStyle(
-                      color: DshColors.textTertiary,
+                    style: TextStyle(
+                      color: p.textTertiary,
                       fontSize: 11,
                       fontFamily: 'monospace',
                     ),
@@ -256,8 +258,8 @@ class _BundleCard extends StatelessWidget {
                   const SizedBox(height: 5),
                   Text(
                     summary,
-                    style: const TextStyle(
-                      color: DshColors.textSecondary,
+                    style: TextStyle(
+                      color: p.textSecondary,
                       fontSize: 12,
                     ),
                     maxLines: 2,
@@ -290,7 +292,7 @@ class _BundleCard extends StatelessWidget {
           else
             Switch(
               value: bundle.enabled,
-              activeThumbColor: DshColors.accent,
+              activeThumbColor: p.accent,
               onChanged: onToggle,
             ),
         ],

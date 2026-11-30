@@ -31,13 +31,13 @@ class PermissionPickerSheet extends StatelessWidget {
     ),
   ];
 
-  Color _presetColor(String value) {
+  Color _presetColor(DshPalette p, String value) {
     return switch (value) {
-      'read-only' => DshColors.accent,
+      'read-only' => p.accent,
       'workspace-write' => DshColors.toolSuccess,
       'auto' => DshColors.toolRunning,
       'danger-full-access' => DshColors.toolError,
-      _ => DshColors.textSecondary,
+      _ => p.textSecondary,
     };
   }
 
@@ -71,14 +71,15 @@ class PermissionPickerSheet extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final p = context.dsh;
     final list = options.isNotEmpty ? options : _fallbackOptions;
 
     return SafeArea(
       child: Container(
-        decoration: const BoxDecoration(
-          color: DshColors.bgSurface,
-          borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
-          border: Border(top: BorderSide(color: DshColors.border)),
+        decoration: BoxDecoration(
+          color: p.bgSurface,
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(18)),
+          border: Border(top: BorderSide(color: p.border)),
         ),
         padding: const EdgeInsets.fromLTRB(16, 10, 16, 20),
         child: Column(
@@ -90,24 +91,24 @@ class PermissionPickerSheet extends StatelessWidget {
                 width: 36,
                 height: 4,
                 decoration: BoxDecoration(
-                  color: DshColors.border,
+                  color: p.border,
                   borderRadius: BorderRadius.circular(2),
                 ),
               ),
             ),
             const SizedBox(height: 14),
-            const Text(
+            Text(
               '切换桌面端执行权限',
               style: TextStyle(
-                color: DshColors.textPrimary,
+                color: p.textPrimary,
                 fontSize: 16,
                 fontWeight: FontWeight.w600,
               ),
             ),
             const SizedBox(height: 4),
-            const Text(
+            Text(
               '控制桌面端 DSH 在当前会话中的文件写入与命令执行范围',
-              style: TextStyle(color: DshColors.textSecondary, fontSize: 12),
+              style: TextStyle(color: p.textSecondary, fontSize: 12),
             ),
             const SizedBox(height: 14),
             for (final opt in list)
@@ -120,20 +121,20 @@ class PermissionPickerSheet extends StatelessWidget {
                     padding: const EdgeInsets.all(12),
                     decoration: BoxDecoration(
                       color: currentPreset == opt.value
-                          ? _presetColor(opt.value).withValues(alpha: 0.12)
-                          : DshColors.bgElevated,
+                          ? _presetColor(p, opt.value).withValues(alpha: 0.14)
+                          : p.bgElevated,
                       borderRadius: BorderRadius.circular(12),
                       border: Border.all(
                         color: currentPreset == opt.value
-                            ? _presetColor(opt.value).withValues(alpha: 0.6)
-                            : DshColors.border,
+                            ? _presetColor(p, opt.value).withValues(alpha: 0.6)
+                            : p.border,
                       ),
                     ),
                     child: Row(
                       children: [
                         Icon(
                           _presetIcon(opt.value),
-                          color: _presetColor(opt.value),
+                          color: _presetColor(p, opt.value),
                           size: 20,
                         ),
                         const SizedBox(width: 12),
@@ -143,8 +144,8 @@ class PermissionPickerSheet extends StatelessWidget {
                             children: [
                               Text(
                                 _localizedLabel(opt.value, opt.name),
-                                style: const TextStyle(
-                                  color: DshColors.textPrimary,
+                                style: TextStyle(
+                                  color: p.textPrimary,
                                   fontSize: 14,
                                   fontWeight: FontWeight.w600,
                                 ),
@@ -154,8 +155,8 @@ class PermissionPickerSheet extends StatelessWidget {
                                 const SizedBox(height: 3),
                                 Text(
                                   opt.description!,
-                                  style: const TextStyle(
-                                    color: DshColors.textSecondary,
+                                  style: TextStyle(
+                                    color: p.textSecondary,
                                     fontSize: 12,
                                   ),
                                 ),
@@ -166,7 +167,7 @@ class PermissionPickerSheet extends StatelessWidget {
                         if (currentPreset == opt.value)
                           Icon(
                             Icons.check_circle_rounded,
-                            color: _presetColor(opt.value),
+                            color: _presetColor(p, opt.value),
                             size: 18,
                           ),
                       ],

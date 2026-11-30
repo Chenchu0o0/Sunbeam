@@ -103,6 +103,7 @@ class _ModelPickerSheetState extends State<ModelPickerSheet> {
 
   @override
   Widget build(BuildContext context) {
+    final p = context.dsh;
     final catalog = _catalog;
     final groups = catalog?.groups ?? const <ProviderGroup>[];
     final failures = catalog?.failures ?? const [];
@@ -112,10 +113,10 @@ class _ModelPickerSheetState extends State<ModelPickerSheet> {
         constraints: BoxConstraints(
           maxHeight: MediaQuery.of(context).size.height * 0.78,
         ),
-        decoration: const BoxDecoration(
-          color: DshColors.bgSurface,
-          borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
-          border: Border(top: BorderSide(color: DshColors.border)),
+        decoration: BoxDecoration(
+          color: p.bgSurface,
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(18)),
+          border: Border(top: BorderSide(color: p.border)),
         ),
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -125,7 +126,7 @@ class _ModelPickerSheetState extends State<ModelPickerSheet> {
               width: 36,
               height: 4,
               decoration: BoxDecoration(
-                color: DshColors.border,
+                color: p.border,
                 borderRadius: BorderRadius.circular(2),
               ),
             ),
@@ -133,11 +134,11 @@ class _ModelPickerSheetState extends State<ModelPickerSheet> {
               padding: const EdgeInsets.fromLTRB(18, 12, 10, 8),
               child: Row(
                 children: [
-                  const Expanded(
+                  Expanded(
                     child: Text(
                       '选择模型与思考深度',
                       style: TextStyle(
-                        color: DshColors.textPrimary,
+                        color: p.textPrimary,
                         fontSize: 16,
                         fontWeight: FontWeight.w600,
                       ),
@@ -151,9 +152,9 @@ class _ModelPickerSheetState extends State<ModelPickerSheet> {
                             height: 18,
                             child: CircularProgressIndicator(strokeWidth: 2),
                           )
-                        : const Icon(
+                        : Icon(
                             Icons.refresh_rounded,
-                            color: DshColors.textSecondary,
+                            color: p.textSecondary,
                           ),
                     tooltip: '刷新模型目录',
                   ),
@@ -184,7 +185,7 @@ class _ModelPickerSheetState extends State<ModelPickerSheet> {
               ),
             Flexible(
               child: groups.isEmpty
-                  ? _buildEmptyState(failures)
+                  ? _buildEmptyState(p, failures)
                   : ListView(
                       shrinkWrap: true,
                       padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
@@ -194,21 +195,21 @@ class _ModelPickerSheetState extends State<ModelPickerSheet> {
                             padding: const EdgeInsets.fromLTRB(4, 10, 4, 6),
                             child: Text(
                               group.name,
-                              style: const TextStyle(
-                                color: DshColors.textSecondary,
+                              style: TextStyle(
+                                color: p.textSecondary,
                                 fontSize: 12,
                                 fontWeight: FontWeight.w600,
                               ),
                             ),
                           ),
                           for (final model in group.models)
-                            _buildModelTile(model),
+                            _buildModelTile(p, model),
                         ],
                       ],
                     ),
             ),
             if (_pendingModel != null && _pendingModel!.efforts.isNotEmpty)
-              _buildEffortPanel(_pendingModel!),
+              _buildEffortPanel(p, _pendingModel!),
           ],
         ),
       ),
@@ -216,6 +217,7 @@ class _ModelPickerSheetState extends State<ModelPickerSheet> {
   }
 
   Widget _buildEmptyState(
+    DshPalette p,
     List<({String provider, String name, String message})> failures,
   ) {
     return Padding(
@@ -223,25 +225,25 @@ class _ModelPickerSheetState extends State<ModelPickerSheet> {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          const Icon(
+          Icon(
             Icons.auto_awesome_outlined,
             size: 42,
-            color: DshColors.textTertiary,
+            color: p.textTertiary,
           ),
           const SizedBox(height: 12),
           Text(
             _isRefreshing ? '正在从桌面端获取可用模型…' : '暂无可用模型',
-            style: const TextStyle(
-              color: DshColors.textSecondary,
+            style: TextStyle(
+              color: p.textSecondary,
               fontSize: 14,
               fontWeight: FontWeight.w500,
             ),
           ),
           const SizedBox(height: 6),
-          const Text(
+          Text(
             '请确认 Windows 桌面端 DSH 已配置模型 API Key 或服务商凭据，然后点击刷新。',
             textAlign: TextAlign.center,
-            style: TextStyle(color: DshColors.textTertiary, fontSize: 12),
+            style: TextStyle(color: p.textTertiary, fontSize: 12),
           ),
           if (failures.isNotEmpty) ...[
             const SizedBox(height: 12),
@@ -260,7 +262,7 @@ class _ModelPickerSheetState extends State<ModelPickerSheet> {
     );
   }
 
-  Widget _buildModelTile(ModelInfo model) {
+  Widget _buildModelTile(DshPalette p, ModelInfo model) {
     final current = widget.currentSelection;
     final isCurrent = current != null &&
         current.provider == model.provider &&
@@ -292,13 +294,13 @@ class _ModelPickerSheetState extends State<ModelPickerSheet> {
           padding: const EdgeInsets.all(12),
           decoration: BoxDecoration(
             color: isFocused || isCurrent
-                ? DshColors.accent.withValues(alpha: 0.12)
-                : DshColors.bgElevated,
+                ? p.accent.withValues(alpha: 0.14)
+                : p.bgElevated,
             borderRadius: BorderRadius.circular(12),
             border: Border.all(
               color: isFocused || isCurrent
-                  ? DshColors.accent.withValues(alpha: 0.6)
-                  : DshColors.border,
+                  ? p.accent.withValues(alpha: 0.6)
+                  : p.border,
             ),
           ),
           child: Row(
@@ -312,8 +314,8 @@ class _ModelPickerSheetState extends State<ModelPickerSheet> {
                         Flexible(
                           child: Text(
                             model.name,
-                            style: const TextStyle(
-                              color: DshColors.textPrimary,
+                            style: TextStyle(
+                              color: p.textPrimary,
                               fontSize: 14,
                               fontWeight: FontWeight.w600,
                             ),
@@ -328,13 +330,13 @@ class _ModelPickerSheetState extends State<ModelPickerSheet> {
                               vertical: 2,
                             ),
                             decoration: BoxDecoration(
-                              color: DshColors.accent.withValues(alpha: 0.2),
+                              color: p.accent.withValues(alpha: 0.2),
                               borderRadius: BorderRadius.circular(4),
                             ),
-                            child: const Text(
+                            child: Text(
                               '当前',
                               style: TextStyle(
-                                color: DshColors.accent,
+                                color: p.accent,
                                 fontSize: 10,
                                 fontWeight: FontWeight.w600,
                               ),
@@ -348,8 +350,8 @@ class _ModelPickerSheetState extends State<ModelPickerSheet> {
                       const SizedBox(height: 4),
                       Text(
                         model.description!,
-                        style: const TextStyle(
-                          color: DshColors.textSecondary,
+                        style: TextStyle(
+                          color: p.textSecondary,
                           fontSize: 12,
                         ),
                         maxLines: 2,
@@ -360,16 +362,16 @@ class _ModelPickerSheetState extends State<ModelPickerSheet> {
                 ),
               ),
               if (model.efforts.isNotEmpty)
-                const Icon(
+                Icon(
                   Icons.tune_rounded,
                   size: 18,
-                  color: DshColors.textTertiary,
+                  color: p.textTertiary,
                 )
               else if (isCurrent)
-                const Icon(
+                Icon(
                   Icons.check_circle_rounded,
                   size: 18,
-                  color: DshColors.accent,
+                  color: p.accent,
                 ),
             ],
           ),
@@ -378,21 +380,21 @@ class _ModelPickerSheetState extends State<ModelPickerSheet> {
     );
   }
 
-  Widget _buildEffortPanel(ModelInfo model) {
+  Widget _buildEffortPanel(DshPalette p, ModelInfo model) {
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
-      decoration: const BoxDecoration(
-        color: DshColors.bgElevated,
-        border: Border(top: BorderSide(color: DshColors.border)),
+      decoration: BoxDecoration(
+        color: p.bgElevated,
+        border: Border(top: BorderSide(color: p.border)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text(
             '思考深度（${model.name}）',
-            style: const TextStyle(
-              color: DshColors.textSecondary,
+            style: TextStyle(
+              color: p.textSecondary,
               fontSize: 12,
               fontWeight: FontWeight.w600,
             ),
@@ -409,15 +411,15 @@ class _ModelPickerSheetState extends State<ModelPickerSheet> {
                 onSelected: _isSubmitting
                     ? null
                     : (_) => setState(() => _selectedEffort = effort.id),
-                selectedColor: DshColors.accent.withValues(alpha: 0.25),
-                backgroundColor: DshColors.bgSurface,
+                selectedColor: p.accent.withValues(alpha: 0.25),
+                backgroundColor: p.bgSurface,
                 labelStyle: TextStyle(
-                  color: selected ? DshColors.accent : DshColors.textPrimary,
+                  color: selected ? p.accent : p.textPrimary,
                   fontSize: 12,
                   fontWeight: selected ? FontWeight.w600 : FontWeight.normal,
                 ),
                 side: BorderSide(
-                  color: selected ? DshColors.accent : DshColors.border,
+                  color: selected ? p.accent : p.border,
                 ),
               );
             }).toList(),

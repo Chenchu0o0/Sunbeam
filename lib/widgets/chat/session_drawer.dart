@@ -18,6 +18,7 @@ class SessionDrawer extends StatefulWidget {
   final VoidCallback onOpenModelSettings;
   final VoidCallback onOpenPluginsSettings;
   final VoidCallback onOpenArchivedSessions;
+  final VoidCallback onOpenAppearanceSettings;
 
   const SessionDrawer({
     super.key,
@@ -33,6 +34,7 @@ class SessionDrawer extends StatefulWidget {
     required this.onOpenModelSettings,
     required this.onOpenPluginsSettings,
     required this.onOpenArchivedSessions,
+    required this.onOpenAppearanceSettings,
   });
 
   @override
@@ -106,23 +108,14 @@ class _SessionDrawerState extends State<SessionDrawer> {
     return name[0].toUpperCase();
   }
 
-  void _showFeatureTip(String label) {
-    Navigator.of(context).pop();
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text('$label 请通过桌面端查看或前往设置管理'),
-        duration: const Duration(seconds: 2),
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
+    final p = context.dsh;
     final provider = widget.sessionsProvider;
 
     return Drawer(
       width: 296,
-      backgroundColor: DshColors.bgSidebar,
+      backgroundColor: p.bgSidebar,
       surfaceTintColor: Colors.transparent,
       child: SafeArea(
         child: Column(
@@ -135,7 +128,7 @@ class _SessionDrawerState extends State<SessionDrawer> {
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 14),
               child: Material(
-                color: DshColors.bgBase,
+                color: p.bgBase,
                 borderRadius: BorderRadius.circular(12),
                 child: InkWell(
                   borderRadius: BorderRadius.circular(12),
@@ -147,21 +140,21 @@ class _SessionDrawerState extends State<SessionDrawer> {
                     height: 42,
                     decoration: BoxDecoration(
                       borderRadius: BorderRadius.circular(12),
-                      border: Border.all(color: DshColors.border),
+                      border: Border.all(color: p.border),
                     ),
-                    child: const Row(
+                    child: Row(
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
                         Icon(
                           Icons.add_circle_outline_rounded,
                           size: 17,
-                          color: DshColors.textPrimary,
+                          color: p.textPrimary,
                         ),
-                        SizedBox(width: 7),
+                        const SizedBox(width: 7),
                         Text(
                           '新会话',
                           style: TextStyle(
-                            color: DshColors.textPrimary,
+                            color: p.textPrimary,
                             fontSize: 14,
                             fontWeight: FontWeight.w500,
                           ),
@@ -190,6 +183,14 @@ class _SessionDrawerState extends State<SessionDrawer> {
               },
             ),
             _SidebarMenuItem(
+              icon: Icons.palette_outlined,
+              label: '外观与光效',
+              onTap: () {
+                Navigator.of(context).pop();
+                widget.onOpenAppearanceSettings();
+              },
+            ),
+            _SidebarMenuItem(
               icon: Icons.inventory_2_outlined,
               label: '归档会话',
               onTap: () {
@@ -197,21 +198,16 @@ class _SessionDrawerState extends State<SessionDrawer> {
                 widget.onOpenArchivedSessions();
               },
             ),
-            _SidebarMenuItem(
-              icon: Icons.schedule_rounded,
-              label: '自动化任务',
-              onTap: () => _showFeatureTip('自动化任务'),
-            ),
             const SizedBox(height: 10),
             Padding(
               padding: const EdgeInsets.fromLTRB(18, 4, 10, 4),
               child: Row(
                 children: [
-                  const Expanded(
+                  Expanded(
                     child: Text(
                       '工作区',
                       style: TextStyle(
-                        color: DshColors.textTertiary,
+                        color: p.textTertiary,
                         fontSize: 12,
                         fontWeight: FontWeight.w500,
                       ),
@@ -220,9 +216,7 @@ class _SessionDrawerState extends State<SessionDrawer> {
                   IconButton(
                     visualDensity: VisualDensity.compact,
                     iconSize: 17,
-                    color: _showSearch
-                        ? DshColors.accent
-                        : DshColors.textSecondary,
+                    color: _showSearch ? p.accent : p.textSecondary,
                     onPressed: () {
                       setState(() {
                         _showSearch = !_showSearch;
@@ -239,7 +233,7 @@ class _SessionDrawerState extends State<SessionDrawer> {
                     IconButton(
                       visualDensity: VisualDensity.compact,
                       iconSize: 17,
-                      color: DshColors.textSecondary,
+                      color: p.textSecondary,
                       onPressed: () => provider.refresh(),
                       icon: const Icon(Icons.refresh_rounded),
                       tooltip: '同步工作区',
@@ -253,7 +247,7 @@ class _SessionDrawerState extends State<SessionDrawer> {
                 child: TextField(
                   controller: _searchController,
                   onChanged: (v) => setState(() => _searchQuery = v.trim()),
-                  style: const TextStyle(fontSize: 13),
+                  style: TextStyle(fontSize: 13, color: p.textPrimary),
                   decoration: const InputDecoration(
                     hintText: '搜索会话标题…',
                     isDense: true,
@@ -266,13 +260,14 @@ class _SessionDrawerState extends State<SessionDrawer> {
               ),
             Expanded(
               child: provider == null
-                  ? _buildDisconnectedState()
+                  ? _buildDisconnectedState(p)
                   : AnimatedBuilder(
                       animation: provider,
-                      builder: (context, _) => _buildWorkspaceList(provider),
+                      builder: (context, _) =>
+                          _buildWorkspaceList(p, provider),
                     ),
             ),
-            const Divider(height: 1, color: DshColors.borderLight),
+            Divider(height: 1, color: p.borderLight),
             _BottomFooterItem(
               icon: Icons.desktop_windows_outlined,
               label: 'Remote',
@@ -285,7 +280,7 @@ class _SessionDrawerState extends State<SessionDrawer> {
                     decoration: BoxDecoration(
                       color: widget.connectedHost != null
                           ? DshColors.toolSuccess
-                          : DshColors.textTertiary,
+                          : p.textTertiary,
                       shape: BoxShape.circle,
                     ),
                   ),
@@ -296,8 +291,8 @@ class _SessionDrawerState extends State<SessionDrawer> {
                       widget.connectedHostName ??
                           widget.connectedHost?.name ??
                           '未连接',
-                      style: const TextStyle(
-                        color: DshColors.textSecondary,
+                      style: TextStyle(
+                        color: p.textSecondary,
                         fontSize: 12,
                       ),
                       overflow: TextOverflow.ellipsis,
@@ -313,21 +308,21 @@ class _SessionDrawerState extends State<SessionDrawer> {
             _BottomFooterItem(
               leading: CircleAvatar(
                 radius: 13,
-                backgroundColor: DshColors.accentSoft,
+                backgroundColor: p.accentSoft,
                 child: Text(
                   _avatarLetter(),
-                  style: const TextStyle(
-                    color: DshColors.accent,
+                  style: TextStyle(
+                    color: p.accent,
                     fontSize: 12,
                     fontWeight: FontWeight.w600,
                   ),
                 ),
               ),
               label: _displayAccountName(),
-              trailing: const Icon(
+              trailing: Icon(
                 Icons.settings_outlined,
                 size: 16,
-                color: DshColors.textTertiary,
+                color: p.textTertiary,
               ),
               onTap: () {
                 Navigator.of(context).pop();
@@ -341,31 +336,31 @@ class _SessionDrawerState extends State<SessionDrawer> {
     );
   }
 
-  Widget _buildDisconnectedState() {
+  Widget _buildDisconnectedState(DshPalette p) {
     return Padding(
       padding: const EdgeInsets.all(20),
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          const Icon(
+          Icon(
             Icons.link_off_rounded,
             size: 36,
-            color: DshColors.textTertiary,
+            color: p.textTertiary,
           ),
           const SizedBox(height: 10),
-          const Text(
+          Text(
             '尚未连接桌面端主机',
             style: TextStyle(
-              color: DshColors.textSecondary,
+              color: p.textSecondary,
               fontSize: 13,
               fontWeight: FontWeight.w500,
             ),
           ),
           const SizedBox(height: 6),
-          const Text(
+          Text(
             '点击下方 Remote 配对或连接你的 Windows DSH',
             textAlign: TextAlign.center,
-            style: TextStyle(color: DshColors.textTertiary, fontSize: 12),
+            style: TextStyle(color: p.textTertiary, fontSize: 12),
           ),
           const SizedBox(height: 14),
           OutlinedButton(
@@ -380,7 +375,7 @@ class _SessionDrawerState extends State<SessionDrawer> {
     );
   }
 
-  Widget _buildWorkspaceList(SessionsProvider provider) {
+  Widget _buildWorkspaceList(DshPalette p, SessionsProvider provider) {
     if (provider.isLoading && provider.activeSessions.isEmpty) {
       return const Center(
         child: SizedBox(
@@ -402,10 +397,10 @@ class _SessionDrawerState extends State<SessionDrawer> {
     }
 
     if (workspaces.isEmpty && ungrouped.isEmpty) {
-      return const Center(
+      return Center(
         child: Text(
           '暂无会话',
-          style: TextStyle(color: DshColors.textTertiary, fontSize: 13),
+          style: TextStyle(color: p.textTertiary, fontSize: 13),
         ),
       );
     }
@@ -415,6 +410,7 @@ class _SessionDrawerState extends State<SessionDrawer> {
       children: [
         for (final ws in workspaces) ...[
           _buildWorkspaceSection(
+            p: p,
             provider: provider,
             id: ws.workspaceId,
             title: ws.title.isNotEmpty ? ws.title : ws.path,
@@ -424,6 +420,7 @@ class _SessionDrawerState extends State<SessionDrawer> {
         ],
         if (ungrouped.isNotEmpty || workspaces.isEmpty)
           _buildWorkspaceSection(
+            p: p,
             provider: provider,
             id: '__default__',
             title: '默认工作区',
@@ -435,6 +432,7 @@ class _SessionDrawerState extends State<SessionDrawer> {
   }
 
   Widget _buildWorkspaceSection({
+    required DshPalette p,
     required SessionsProvider provider,
     required String id,
     required String title,
@@ -461,17 +459,17 @@ class _SessionDrawerState extends State<SessionDrawer> {
             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
             child: Row(
               children: [
-                const Icon(
+                Icon(
                   Icons.folder_outlined,
                   size: 16,
-                  color: DshColors.textSecondary,
+                  color: p.textSecondary,
                 ),
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
                     title,
-                    style: const TextStyle(
-                      color: DshColors.textPrimary,
+                    style: TextStyle(
+                      color: p.textPrimary,
                       fontSize: 13,
                       fontWeight: FontWeight.w500,
                     ),
@@ -487,12 +485,12 @@ class _SessionDrawerState extends State<SessionDrawer> {
                         workspaceId: workspaceIdForNew,
                       );
                     },
-                    child: const Padding(
-                      padding: EdgeInsets.all(2),
+                    child: Padding(
+                      padding: const EdgeInsets.all(2),
                       child: Icon(
                         Icons.add_rounded,
                         size: 15,
-                        color: DshColors.textTertiary,
+                        color: p.textTertiary,
                       ),
                     ),
                   ),
@@ -501,12 +499,16 @@ class _SessionDrawerState extends State<SessionDrawer> {
           ),
         ),
         if (!collapsed)
-          for (final s in sessions) _buildSessionRow(provider, s),
+          for (final s in sessions) _buildSessionRow(p, provider, s),
       ],
     );
   }
 
-  Widget _buildSessionRow(SessionsProvider provider, SessionSummary s) {
+  Widget _buildSessionRow(
+    DshPalette p,
+    SessionsProvider provider,
+    SessionSummary s,
+  ) {
     final isCurrent = s.sessionId == widget.currentSessionId;
     final isPinned = provider.pinnedSessionIds.contains(s.sessionId);
     final title = (s.title?.trim().isNotEmpty ?? false)
@@ -532,7 +534,7 @@ class _SessionDrawerState extends State<SessionDrawer> {
         child: Container(
           padding: const EdgeInsets.fromLTRB(10, 7, 8, 7),
           decoration: BoxDecoration(
-            color: isCurrent ? DshColors.bgHover : Colors.transparent,
+            color: isCurrent ? p.bgHover : Colors.transparent,
             borderRadius: BorderRadius.circular(8),
           ),
           child: Row(
@@ -546,12 +548,12 @@ class _SessionDrawerState extends State<SessionDrawer> {
                         color: DshColors.starGold,
                       )
                     : (s.running
-                        ? const SizedBox(
+                        ? SizedBox(
                             width: 11,
                             height: 11,
                             child: CircularProgressIndicator(
                               strokeWidth: 1.6,
-                              color: DshColors.accent,
+                              color: p.accent,
                             ),
                           )
                         : const SizedBox.shrink()),
@@ -560,7 +562,7 @@ class _SessionDrawerState extends State<SessionDrawer> {
                 child: Text(
                   title,
                   style: TextStyle(
-                    color: DshColors.textPrimary,
+                    color: p.textPrimary,
                     fontSize: 13,
                     fontWeight: isCurrent ? FontWeight.w600 : FontWeight.normal,
                   ),
@@ -571,8 +573,8 @@ class _SessionDrawerState extends State<SessionDrawer> {
               const SizedBox(width: 6),
               Text(
                 timeStr,
-                style: const TextStyle(
-                  color: DshColors.textTertiary,
+                style: TextStyle(
+                  color: p.textTertiary,
                   fontSize: 11,
                 ),
               ),
@@ -588,46 +590,65 @@ class _SessionDrawerState extends State<SessionDrawer> {
     SessionSummary s,
     bool isPinned,
   ) async {
+    final p = context.dsh;
     await showModalBottomSheet<void>(
       context: context,
-      backgroundColor: DshColors.bgBase,
+      backgroundColor: p.bgBase,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
       ),
-      builder: (ctx) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ListTile(
-              leading: Icon(
-                isPinned ? Icons.star_border_rounded : Icons.star_rounded,
-                color: DshColors.starGold,
+      builder: (ctx) {
+        final sheetPalette = ctx.dsh;
+        return SafeArea(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ListTile(
+                leading: Icon(
+                  isPinned ? Icons.star_border_rounded : Icons.star_rounded,
+                  color: DshColors.starGold,
+                ),
+                title: Text(
+                  isPinned ? '取消置顶' : '置顶会话',
+                  style: TextStyle(color: sheetPalette.textPrimary),
+                ),
+                onTap: () {
+                  Navigator.of(ctx).pop();
+                  provider.togglePin(s.sessionId);
+                },
               ),
-              title: Text(isPinned ? '取消置顶' : '置顶会话'),
-              onTap: () {
-                Navigator.of(ctx).pop();
-                provider.togglePin(s.sessionId);
-              },
-            ),
-            ListTile(
-              leading: const Icon(Icons.edit_outlined),
-              title: const Text('重命名'),
-              onTap: () {
-                Navigator.of(ctx).pop();
-                _renameSession(provider, s);
-              },
-            ),
-            ListTile(
-              leading: const Icon(Icons.archive_outlined),
-              title: const Text('归档会话'),
-              onTap: () {
-                Navigator.of(ctx).pop();
-                provider.archiveSession(s.sessionId);
-              },
-            ),
-          ],
-        ),
-      ),
+              ListTile(
+                leading: Icon(
+                  Icons.edit_outlined,
+                  color: sheetPalette.textSecondary,
+                ),
+                title: Text(
+                  '重命名',
+                  style: TextStyle(color: sheetPalette.textPrimary),
+                ),
+                onTap: () {
+                  Navigator.of(ctx).pop();
+                  _renameSession(provider, s);
+                },
+              ),
+              ListTile(
+                leading: Icon(
+                  Icons.archive_outlined,
+                  color: sheetPalette.textSecondary,
+                ),
+                title: Text(
+                  '归档会话',
+                  style: TextStyle(color: sheetPalette.textPrimary),
+                ),
+                onTap: () {
+                  Navigator.of(ctx).pop();
+                  provider.archiveSession(s.sessionId);
+                },
+              ),
+            ],
+          ),
+        );
+      },
     );
   }
 }
@@ -645,6 +666,7 @@ class _SidebarMenuItem extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final p = context.dsh;
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 1),
       child: InkWell(
@@ -654,12 +676,12 @@ class _SidebarMenuItem extends StatelessWidget {
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
           child: Row(
             children: [
-              Icon(icon, size: 17, color: DshColors.textSecondary),
+              Icon(icon, size: 17, color: p.textSecondary),
               const SizedBox(width: 10),
               Text(
                 label,
-                style: const TextStyle(
-                  color: DshColors.textPrimary,
+                style: TextStyle(
+                  color: p.textPrimary,
                   fontSize: 13.5,
                 ),
               ),
@@ -688,6 +710,7 @@ class _BottomFooterItem extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final p = context.dsh;
     return InkWell(
       onTap: onTap,
       child: Padding(
@@ -697,13 +720,13 @@ class _BottomFooterItem extends StatelessWidget {
             if (leading != null)
               leading!
             else if (icon != null)
-              Icon(icon, size: 18, color: DshColors.textSecondary),
+              Icon(icon, size: 18, color: p.textSecondary),
             const SizedBox(width: 10),
             Expanded(
               child: Text(
                 label,
-                style: const TextStyle(
-                  color: DshColors.textPrimary,
+                style: TextStyle(
+                  color: p.textPrimary,
                   fontSize: 13.5,
                   fontWeight: FontWeight.w500,
                 ),

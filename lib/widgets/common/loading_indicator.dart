@@ -8,18 +8,19 @@ class DshLoadingIndicator extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final p = context.dsh;
     return Center(
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          const CircularProgressIndicator(
-            valueColor: AlwaysStoppedAnimation(DshColors.accentPrimary),
+          CircularProgressIndicator(
+            valueColor: AlwaysStoppedAnimation(p.accent),
           ),
           if (message != null) ...[
             const SizedBox(height: 16),
             Text(
               message!,
-              style: const TextStyle(color: DshColors.textSecondary),
+              style: TextStyle(color: p.textSecondary),
             ),
           ],
         ],

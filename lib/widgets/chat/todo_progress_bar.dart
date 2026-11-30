@@ -18,6 +18,7 @@ class _TodoProgressBarState extends State<TodoProgressBar> {
   Widget build(BuildContext context) {
     if (widget.todos.isEmpty) return const SizedBox.shrink();
 
+    final p = context.dsh;
     final total = widget.todos.length;
     final completed =
         widget.todos.where((t) => t.status == 'completed').length;
@@ -29,9 +30,9 @@ class _TodoProgressBarState extends State<TodoProgressBar> {
     return Container(
       margin: const EdgeInsets.fromLTRB(16, 8, 16, 0),
       decoration: BoxDecoration(
-        color: DshColors.bgSurface,
+        color: p.bgSurface,
         borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: DshColors.border),
+        border: Border.all(color: p.border),
       ),
       child: Column(
         children: [
@@ -42,17 +43,17 @@ class _TodoProgressBarState extends State<TodoProgressBar> {
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
               child: Row(
                 children: [
-                  const Icon(
+                  Icon(
                     Icons.checklist_rounded,
                     size: 16,
-                    color: DshColors.accent,
+                    color: p.accent,
                   ),
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
                       headline,
-                      style: const TextStyle(
-                        color: DshColors.textPrimary,
+                      style: TextStyle(
+                        color: p.textPrimary,
                         fontSize: 12,
                         fontWeight: FontWeight.w500,
                       ),
@@ -62,8 +63,8 @@ class _TodoProgressBarState extends State<TodoProgressBar> {
                   const SizedBox(width: 8),
                   Text(
                     '$completed/$total',
-                    style: const TextStyle(
-                      color: DshColors.textSecondary,
+                    style: TextStyle(
+                      color: p.textSecondary,
                       fontSize: 11,
                       fontFamily: 'monospace',
                     ),
@@ -74,14 +75,14 @@ class _TodoProgressBarState extends State<TodoProgressBar> {
                         ? Icons.expand_less_rounded
                         : Icons.expand_more_rounded,
                     size: 18,
-                    color: DshColors.textTertiary,
+                    color: p.textTertiary,
                   ),
                 ],
               ),
             ),
           ),
           if (_expanded) ...[
-            const Divider(height: 1, thickness: 1, color: DshColors.border),
+            Divider(height: 1, thickness: 1, color: p.border),
             Padding(
               padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
               child: Column(
@@ -97,7 +98,7 @@ class _TodoProgressBarState extends State<TodoProgressBar> {
                       ),
                     _ => (
                         Icons.radio_button_unchecked_rounded,
-                        DshColors.textTertiary
+                        p.textTertiary
                       ),
                   };
 
@@ -113,8 +114,8 @@ class _TodoProgressBarState extends State<TodoProgressBar> {
                             t.content,
                             style: TextStyle(
                               color: t.status == 'completed'
-                                  ? DshColors.textTertiary
-                                  : DshColors.textPrimary,
+                                  ? p.textTertiary
+                                  : p.textPrimary,
                               fontSize: 12,
                               decoration: t.status == 'completed'
                                   ? TextDecoration.lineThrough
