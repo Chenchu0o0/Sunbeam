@@ -2,6 +2,7 @@ import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
 import '../../theme/dsh_colors.dart';
+import '../../utils/haptics.dart';
 
 class QuestionCard extends StatefulWidget {
   final UserQuestionRequest request;
@@ -53,6 +54,7 @@ class _QuestionCardState extends State<QuestionCard> {
 
   Future<void> _submit() async {
     if (!_canSubmit) return;
+    DshHaptics.medium();
     setState(() => _isSubmitting = true);
     try {
       final answers = widget.request.questions.map((q) {

@@ -9,6 +9,7 @@ import '../../data/account_service.dart';
 import '../../data/chat_provider.dart';
 import '../../data/sessions_provider.dart';
 import '../../theme/dsh_colors.dart';
+import '../../utils/haptics.dart';
 import '../../widgets/approval/approval_banner.dart';
 import '../../widgets/chat/model_picker_sheet.dart';
 import '../../widgets/chat/permission_picker_sheet.dart';
@@ -39,6 +40,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   final _focusNode = FocusNode();
 
   DshClient? _boundClient;
+  String? _boundHostId;
   SessionsProvider? _sessionsProvider;
   ChatProvider? _chatProvider;
 
@@ -46,6 +48,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   String? _activeSessionTitle;
   String? _selectedWorkspaceId;
   bool _triedAutoReconnect = false;
+  bool _scrollScheduled = false;
   int _lastItemCount = 0;
 
   // 未建会话前的本地预选状态
@@ -78,12 +81,13 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     }
 
     final client = account.activeClient;
+    final hostId = account.connectedHost?.id;
     if (client != _boundClient) {
-      _onClientChanged(client);
+      _onClientChanged(client, hostId, account.isLoggedIn);
     }
   }
 
-  void _onClientChanged(DshClient? client) {
+  void _onClientChanged(DshClient? client, String? hostId, bool isLoggedIn) {
     _boundClient = client;
 
     _sessionsProvider?.dispose();
@@ -91,14 +95,26 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     _disposeChatProvider();
 
     if (client == null) {
-      _activeSessionId = null;
-      _activeSessionTitle = null;
+      // 网络切换或断线重连期间保留当前会话 ID；仅在退出登录时清空
+      if (!isLoggedIn) {
+        _boundHostId = null;
+        _activeSessionId = null;
+        _activeSessionTitle = null;
+      }
       _draftModelCatalog = null;
       _draftSelectedModel = null;
       _draftPermOptions = const [];
       _draftPermPreset = null;
       return;
     }
+
+    if (hostId != null && _boundHostId != null && _boundHostId != hostId) {
+      // 切换到了另一台不同的电脑，重置当前会话上下文
+      _activeSessionId = null;
+      _activeSessionTitle = null;
+      _selectedWorkspaceId = null;
+    }
+    _boundHostId = hostId;
 
     _sessionsProvider = SessionsProvider(client: client)..start();
     unawaited(_loadDraftMetadata(client));
@@ -151,24 +167,31 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
 
   void _onChatUpdate() {
     final provider = _chatProvider;
-    if (provider == null) return;
-    if (provider.items.length != _lastItemCount || provider.isRunning) {
-      _lastItemCount = provider.items.length;
+    if (provider == null || _scrollScheduled) return;
+    if (!_scrollController.hasClients) return;
+
+    final pos = _scrollController.position;
+    final nearBottom = (pos.maxScrollExtent - pos.pixels) < 120.0;
+    final newItem = provider.items.length != _lastItemCount;
+    _lastItemCount = provider.items.length;
+
+    if (newItem || (provider.isRunning && nearBottom)) {
+      _scrollScheduled = true;
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (_scrollController.hasClients) {
-          _scrollController.animateTo(
-            _scrollController.position.maxScrollExtent,
-            duration: const Duration(milliseconds: 200),
-            curve: Curves.easeOut,
-          );
-        }
+        _scrollScheduled = false;
+        if (!mounted || !_scrollController.hasClients) return;
+        _scrollController.jumpTo(_scrollController.position.maxScrollExtent);
       });
     }
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) {
+    final resumed = state == AppLifecycleState.resumed;
+    if (resumed || state == AppLifecycleState.paused) {
+      context.read<AccountService>().setForeground(resumed);
+    }
+    if (resumed) {
       _chatProvider?.onAppResumed();
       _sessionsProvider?.refresh(silent: true);
     }
@@ -211,6 +234,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     final text = _inputController.text.trim();
     if (client == null || text.isEmpty) return;
 
+    DshHaptics.light();
     _inputController.clear();
     _focusNode.requestFocus();
 
@@ -716,11 +740,11 @@ class _ComposerIsland extends StatelessWidget {
 
   String _permissionLabel(String? preset) {
     return switch (preset) {
-      'read-only' => '只读模式',
-      'workspace-write' => '工作区可写',
-      'auto' => '智能自动',
+      'read-only' => '只读',
+      'workspace-write' => '工作区',
+      'auto' => '自动',
       'danger-full-access' => '完全权限',
-      null || '' => '权限模式',
+      null || '' => '权限',
       _ => preset,
     };
   }
@@ -901,23 +925,29 @@ class _ComposerIsland extends StatelessWidget {
                           children: [
                             InkWell(
                               borderRadius: BorderRadius.circular(14),
-                              onTap: () => context.push('/settings?tab=1'),
+                              onTap: () {
+                                DshHaptics.selection();
+                                context.push('/settings?tab=1');
+                              },
                               child: const Padding(
-                                padding: EdgeInsets.all(6),
+                                padding: EdgeInsets.all(5),
                                 child: Icon(
                                   Icons.add_rounded,
-                                  size: 19,
+                                  size: 18,
                                   color: DshColors.textSecondary,
                                 ),
                               ),
                             ),
-                            const SizedBox(width: 4),
+                            const SizedBox(width: 2),
                             InkWell(
                               borderRadius: BorderRadius.circular(14),
-                              onTap: onOpenPermissionPicker,
+                              onTap: () {
+                                DshHaptics.selection();
+                                onOpenPermissionPicker();
+                              },
                               child: Padding(
                                 padding: const EdgeInsets.symmetric(
-                                  horizontal: 8,
+                                  horizontal: 6,
                                   vertical: 5,
                                 ),
                                 child: Row(
@@ -945,13 +975,16 @@ class _ComposerIsland extends StatelessWidget {
                                 ),
                               ),
                             ),
-                            const SizedBox(width: 6),
+                            const SizedBox(width: 4),
                             InkWell(
                               borderRadius: BorderRadius.circular(14),
-                              onTap: onOpenModelPicker,
+                              onTap: () {
+                                DshHaptics.selection();
+                                onOpenModelPicker();
+                              },
                               child: Container(
                                 padding: const EdgeInsets.symmetric(
-                                  horizontal: 9,
+                                  horizontal: 8,
                                   vertical: 4,
                                 ),
                                 decoration: BoxDecoration(
@@ -978,16 +1011,14 @@ class _ComposerIsland extends StatelessWidget {
                                         shape: BoxShape.circle,
                                       ),
                                     ),
-                                    const SizedBox(width: 5),
+                                    const SizedBox(width: 4),
                                     Text(
-                                      isDeepThinking
-                                          ? '深度模式 ($effort)'
-                                          : '深度模式',
+                                      isDeepThinking ? '深度·$effort' : '深度模式',
                                       style: TextStyle(
                                         color: isDeepThinking
                                             ? DshColors.deepOrange
                                             : DshColors.textSecondary,
-                                        fontSize: 12,
+                                        fontSize: 11.5,
                                         fontWeight: FontWeight.w500,
                                       ),
                                     ),
@@ -999,26 +1030,29 @@ class _ComposerIsland extends StatelessWidget {
                         ),
                       ),
                     ),
-                    const SizedBox(width: 6),
+                    const SizedBox(width: 4),
                     // 右侧模型名称下拉
                     InkWell(
                       borderRadius: BorderRadius.circular(12),
-                      onTap: onOpenModelPicker,
+                      onTap: () {
+                        DshHaptics.selection();
+                        onOpenModelPicker();
+                      },
                       child: Padding(
                         padding: const EdgeInsets.symmetric(
-                          horizontal: 6,
+                          horizontal: 5,
                           vertical: 5,
                         ),
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
                             ConstrainedBox(
-                              constraints: const BoxConstraints(maxWidth: 112),
+                              constraints: const BoxConstraints(maxWidth: 96),
                               child: Text(
                                 modelText,
                                 style: const TextStyle(
                                   color: DshColors.textSecondary,
-                                  fontSize: 12,
+                                  fontSize: 11.5,
                                 ),
                                 overflow: TextOverflow.ellipsis,
                               ),
@@ -1041,7 +1075,10 @@ class _ComposerIsland extends StatelessWidget {
                       ),
                       const SizedBox(width: 4),
                       IconButton.filled(
-                        onPressed: onCancel,
+                        onPressed: () {
+                          DshHaptics.medium();
+                          onCancel?.call();
+                        },
                         style: IconButton.styleFrom(
                           backgroundColor:
                               DshColors.toolError.withValues(alpha: 0.12),
@@ -1436,6 +1473,7 @@ class _AssistantBubble extends StatelessWidget {
                 InkWell(
                   borderRadius: BorderRadius.circular(6),
                   onTap: () async {
+                    DshHaptics.light();
                     await Clipboard.setData(ClipboardData(text: item.text));
                     if (context.mounted) {
                       ScaffoldMessenger.of(context).showSnackBar(
@@ -1461,7 +1499,10 @@ class _AssistantBubble extends StatelessWidget {
           if (item.reasoning.isNotEmpty)
             Padding(
               padding: const EdgeInsets.only(bottom: 8),
-              child: _ReasoningBox(reasoning: item.reasoning),
+              child: _ReasoningBox(
+                reasoning: item.reasoning,
+                isThinking: item.streaming && item.text.isEmpty,
+              ),
             ),
           if (item.text.isNotEmpty)
             MarkdownBody(
@@ -1512,51 +1553,86 @@ class _AssistantBubble extends StatelessWidget {
 
 class _ReasoningBox extends StatefulWidget {
   final String reasoning;
+  final bool isThinking;
 
-  const _ReasoningBox({required this.reasoning});
+  const _ReasoningBox({
+    required this.reasoning,
+    this.isThinking = false,
+  });
 
   @override
   State<_ReasoningBox> createState() => _ReasoningBoxState();
 }
 
 class _ReasoningBoxState extends State<_ReasoningBox> {
-  bool _expanded = false;
+  bool? _userPinnedExpanded;
+
+  bool get _isExpanded => _userPinnedExpanded ?? widget.isThinking;
 
   @override
   Widget build(BuildContext context) {
+    final expanded = _isExpanded;
     return Container(
-      decoration: const BoxDecoration(
-        border: Border(
+      decoration: BoxDecoration(
+        color: widget.isThinking ? DshColors.bgSidebar : Colors.transparent,
+        borderRadius: widget.isThinking ? BorderRadius.circular(10) : null,
+        border: const Border(
           left: BorderSide(color: DshColors.border, width: 2),
         ),
       ),
-      padding: const EdgeInsets.only(left: 10),
+      padding: EdgeInsets.fromLTRB(
+        10,
+        widget.isThinking ? 6 : 0,
+        widget.isThinking ? 10 : 0,
+        widget.isThinking ? 6 : 0,
+      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           InkWell(
-            onTap: () => setState(() => _expanded = !_expanded),
+            onTap: () {
+              DshHaptics.selection();
+              setState(() => _userPinnedExpanded = !expanded);
+            },
             child: Padding(
               padding: const EdgeInsets.symmetric(vertical: 4),
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  const Icon(
-                    Icons.psychology_outlined,
-                    size: 14,
-                    color: DshColors.textTertiary,
-                  ),
-                  const SizedBox(width: 6),
-                  const Text(
-                    '思考过程',
+                  if (widget.isThinking)
+                    const Padding(
+                      padding: EdgeInsets.only(right: 6),
+                      child: SizedBox(
+                        width: 11,
+                        height: 11,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 1.6,
+                          color: DshColors.deepOrange,
+                        ),
+                      ),
+                    )
+                  else ...[
+                    const Icon(
+                      Icons.psychology_outlined,
+                      size: 14,
+                      color: DshColors.textTertiary,
+                    ),
+                    const SizedBox(width: 6),
+                  ],
+                  Text(
+                    widget.isThinking ? '正在深度思考…' : '思考过程',
                     style: TextStyle(
-                      color: DshColors.textSecondary,
+                      color: widget.isThinking
+                          ? DshColors.deepOrange
+                          : DshColors.textSecondary,
                       fontSize: 12,
+                      fontWeight:
+                          widget.isThinking ? FontWeight.w500 : FontWeight.normal,
                     ),
                   ),
                   const SizedBox(width: 4),
                   Icon(
-                    _expanded ? Icons.expand_less : Icons.expand_more,
+                    expanded ? Icons.expand_less : Icons.expand_more,
                     size: 16,
                     color: DshColors.textTertiary,
                   ),
@@ -1564,7 +1640,7 @@ class _ReasoningBoxState extends State<_ReasoningBox> {
               ),
             ),
           ),
-          if (_expanded)
+          if (expanded)
             Padding(
               padding: const EdgeInsets.only(top: 4, bottom: 4),
               child: SelectableText(

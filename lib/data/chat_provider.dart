@@ -9,6 +9,10 @@ class ChatProvider extends ChangeNotifier {
   final ChatTranscript _transcript = ChatTranscript();
 
   StreamSubscription<DshEvent>? _watchSub;
+  Timer? _streamThrottleTimer;
+  bool _streamDirty = false;
+  bool _disposed = false;
+
   String? _errorMessage;
   bool _isWatching = false;
   bool _isSending = false;
@@ -33,7 +37,14 @@ class ChatProvider extends ChangeNotifier {
   List<UserQuestionRequest> get pendingQuestions =>
       _transcript.pendingQuestions.values.toList(growable: false);
   List<TodoItem> get todos => _transcript.todos ?? const [];
-  List<QueuedPrompt> get inbox => _transcript.inbox;
+
+  /// 仅保留真实用户发出的排队消息，过滤桌面端写入的权限变更等系统上下文消息。
+  List<QueuedPrompt> get inbox => _transcript.inbox
+      .where(
+        (q) =>
+            q.message.source.kind == 'user' && q.text.trim().isNotEmpty,
+      )
+      .toList(growable: false);
 
   bool get isRunning => _transcript.running;
   bool get isSending => _isSending;
@@ -66,24 +77,23 @@ class ChatProvider extends ChangeNotifier {
   }
 
   void start() {
-    if (_watchSub != null) return;
+    if (_watchSub != null || _disposed) return;
     _errorMessage = null;
     _isWatching = true;
     notifyListeners();
 
     _watchSub = client.watch(sessionId).listen(
-      (event) {
-        _errorMessage = null;
-        if (_transcript.apply(event)) {
-          notifyListeners();
-        }
-      },
+      _onEvent,
       onError: (Object error) {
+        if (_disposed) return;
+        _cancelStreamThrottle();
         _isWatching = false;
         _errorMessage = error.toString();
         notifyListeners();
       },
       onDone: () {
+        if (_disposed) return;
+        _cancelStreamThrottle();
         _isWatching = false;
         notifyListeners();
       },
@@ -92,8 +102,37 @@ class ChatProvider extends ChangeNotifier {
     unawaited(loadMetadata());
   }
 
+  void _onEvent(DshEvent event) {
+    if (_disposed) return;
+    _errorMessage = null;
+    final changed = _transcript.apply(event);
+    if (!changed) return;
+
+    if (event is AssistantChunkEvent) {
+      // 流式 token 合并到 33ms (~30fps) 刷新一次，显著降低列表重建与 GC 开销
+      _streamDirty = true;
+      _streamThrottleTimer ??= Timer(const Duration(milliseconds: 33), () {
+        _streamThrottleTimer = null;
+        if (!_disposed && _streamDirty) {
+          _streamDirty = false;
+          notifyListeners();
+        }
+      });
+      return;
+    }
+
+    _cancelStreamThrottle();
+    notifyListeners();
+  }
+
+  void _cancelStreamThrottle() {
+    _streamThrottleTimer?.cancel();
+    _streamThrottleTimer = null;
+    _streamDirty = false;
+  }
+
   Future<void> loadMetadata() async {
-    if (_isLoadingMetadata) return;
+    if (_isLoadingMetadata || _disposed) return;
     _isLoadingMetadata = true;
     notifyListeners();
 
@@ -112,19 +151,23 @@ class ChatProvider extends ChangeNotifier {
         debugPrint('[ChatProvider] permissionPresets failed: $e');
       }
     } finally {
-      _isLoadingMetadata = false;
-      notifyListeners();
+      if (!_disposed) {
+        _isLoadingMetadata = false;
+        notifyListeners();
+      }
     }
   }
 
   void restart() {
+    if (_disposed) return;
+    _cancelStreamThrottle();
     _watchSub?.cancel();
     _watchSub = null;
     start();
   }
 
   Future<void> loadOlderHistory() async {
-    if (_isLoadingHistory || !_transcript.hasMoreHistory) return;
+    if (_isLoadingHistory || !_transcript.hasMoreHistory || _disposed) return;
     final oldest = _transcript.oldestSeq;
     final cursor = _transcript.cursor;
     if (oldest == null || cursor < 0) return;
@@ -138,16 +181,21 @@ class ChatProvider extends ChangeNotifier {
         beforeSeq: oldest,
         maxMessages: 30,
       );
-      _transcript.prependHistory(page);
+      if (!_disposed) {
+        _transcript.prependHistory(page);
+      }
     } catch (e) {
       debugPrint('[ChatProvider] loadOlderHistory failed: $e');
     } finally {
-      _isLoadingHistory = false;
-      notifyListeners();
+      if (!_disposed) {
+        _isLoadingHistory = false;
+        notifyListeners();
+      }
     }
   }
 
   void onAppResumed() {
+    if (_disposed) return;
     if (!isConnected) {
       restart();
     } else {
@@ -160,6 +208,15 @@ class ChatProvider extends ChangeNotifier {
     required String model,
     String? reasoningEffort,
   }) async {
+    final prev = _selectedModelOverride;
+    _selectedModelOverride = ModelSelection(
+      provider: provider,
+      model: model,
+      reasoningEffort: reasoningEffort,
+    );
+    _errorMessage = null;
+    notifyListeners();
+
     try {
       final result = await client.setModelResult(
         sessionId,
@@ -167,26 +224,35 @@ class ChatProvider extends ChangeNotifier {
         model: model,
         reasoningEffort: reasoningEffort,
       );
-      _selectedModelOverride = result.selected;
-      _errorMessage = null;
-      notifyListeners();
+      if (!_disposed) {
+        _selectedModelOverride = result.selected;
+        notifyListeners();
+      }
     } catch (e) {
-      _errorMessage = '切换模型失败: $e';
-      notifyListeners();
+      if (!_disposed) {
+        _selectedModelOverride = prev;
+        _errorMessage = '切换模型失败: $e';
+        notifyListeners();
+      }
       rethrow;
     }
   }
 
+  /// 乐观更新权限模式，确保切换瞬间响应、零等待卡顿
   Future<void> selectPermissionPreset(String preset) async {
+    final prev = _permissionPresetOverride;
+    _permissionPresetOverride = preset;
+    _errorMessage = null;
+    notifyListeners();
+
     try {
       await client.setPermissionPreset(sessionId, preset);
-      _permissionPresetOverride = preset;
-      _errorMessage = null;
-      notifyListeners();
     } catch (e) {
-      _errorMessage = '切换权限失败: $e';
-      notifyListeners();
-      rethrow;
+      if (!_disposed) {
+        _permissionPresetOverride = prev;
+        _errorMessage = '切换权限失败: $e';
+        notifyListeners();
+      }
     }
   }
 
@@ -195,7 +261,7 @@ class ChatProvider extends ChangeNotifier {
     PromptMode mode = PromptMode.queue,
   }) async {
     final trimmed = text.trim();
-    if (trimmed.isEmpty) return;
+    if (trimmed.isEmpty || _disposed) return;
 
     _isSending = true;
     _errorMessage = null;
@@ -204,11 +270,15 @@ class ChatProvider extends ChangeNotifier {
     try {
       await client.prompt(sessionId, trimmed, mode: mode);
     } catch (e) {
-      _errorMessage = '发送失败: $e';
+      if (!_disposed) {
+        _errorMessage = '发送失败: $e';
+      }
       rethrow;
     } finally {
-      _isSending = false;
-      notifyListeners();
+      if (!_disposed) {
+        _isSending = false;
+        notifyListeners();
+      }
     }
   }
 
@@ -216,8 +286,10 @@ class ChatProvider extends ChangeNotifier {
     try {
       await client.cancel(sessionId);
     } catch (e) {
-      _errorMessage = '停止失败: $e';
-      notifyListeners();
+      if (!_disposed) {
+        _errorMessage = '停止失败: $e';
+        notifyListeners();
+      }
     }
   }
 
@@ -228,8 +300,10 @@ class ChatProvider extends ChangeNotifier {
     try {
       await client.respondApproval(request, decision);
     } catch (e) {
-      _errorMessage = '审批响应失败: $e';
-      notifyListeners();
+      if (!_disposed) {
+        _errorMessage = '审批响应失败: $e';
+        notifyListeners();
+      }
     }
   }
 
@@ -240,8 +314,10 @@ class ChatProvider extends ChangeNotifier {
     try {
       await client.answerQuestion(request, answers);
     } catch (e) {
-      _errorMessage = '提交回答失败: $e';
-      notifyListeners();
+      if (!_disposed) {
+        _errorMessage = '提交回答失败: $e';
+        notifyListeners();
+      }
       rethrow;
     }
   }
@@ -250,13 +326,17 @@ class ChatProvider extends ChangeNotifier {
     try {
       await client.rejectQuestion(request);
     } catch (e) {
-      _errorMessage = '拒绝提问失败: $e';
-      notifyListeners();
+      if (!_disposed) {
+        _errorMessage = '拒绝提问失败: $e';
+        notifyListeners();
+      }
     }
   }
 
   @override
   void dispose() {
+    _disposed = true;
+    _cancelStreamThrottle();
     _watchSub?.cancel();
     _watchSub = null;
     super.dispose();

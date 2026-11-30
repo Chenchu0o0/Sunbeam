@@ -1,6 +1,7 @@
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
 import '../../theme/dsh_colors.dart';
+import '../../utils/haptics.dart';
 
 class ApprovalBanner extends StatefulWidget {
   final ApprovalRequest request;
@@ -24,6 +25,7 @@ class _ApprovalBannerState extends State<ApprovalBanner> {
 
   Future<void> _handleApprove() async {
     if (_isProcessing) return;
+    DshHaptics.medium();
     setState(() => _isProcessing = true);
     try {
       await widget.onApprove();
@@ -34,6 +36,7 @@ class _ApprovalBannerState extends State<ApprovalBanner> {
 
   Future<void> _handleReject() async {
     if (_isProcessing) return;
+    DshHaptics.medium();
     setState(() => _isProcessing = true);
     try {
       await widget.onReject();

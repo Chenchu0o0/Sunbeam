@@ -1,7 +1,9 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import '../../theme/dsh_colors.dart';
+import '../../utils/haptics.dart';
 
-class PermissionPickerSheet extends StatefulWidget {
+class PermissionPickerSheet extends StatelessWidget {
   final List<({String value, String name, String? description})> options;
   final String? currentPreset;
   final Future<void> Function(String preset) onSelect;
@@ -13,11 +15,6 @@ class PermissionPickerSheet extends StatefulWidget {
     required this.onSelect,
   });
 
-  @override
-  State<PermissionPickerSheet> createState() => _PermissionPickerSheetState();
-}
-
-class _PermissionPickerSheetState extends State<PermissionPickerSheet> {
   static const List<({String value, String name, String? description})>
       _fallbackOptions = [
     (value: 'read-only', name: '只读模式', description: '仅读取工作区与信息，禁止写入或执行命令'),
@@ -33,9 +30,6 @@ class _PermissionPickerSheetState extends State<PermissionPickerSheet> {
       description: '允许直接修改系统与执行全部命令，请谨慎开启'
     ),
   ];
-
-  bool _isSubmitting = false;
-  String? _error;
 
   Color _presetColor(String value) {
     return switch (value) {
@@ -67,26 +61,17 @@ class _PermissionPickerSheetState extends State<PermissionPickerSheet> {
     };
   }
 
-  Future<void> _handleTap(String preset) async {
-    if (_isSubmitting) return;
-    setState(() {
-      _isSubmitting = true;
-      _error = null;
-    });
-    try {
-      await widget.onSelect(preset);
-      if (mounted) Navigator.of(context).pop();
-    } catch (e) {
-      if (!mounted) return;
-      setState(() => _error = '切换权限失败: $e');
-    } finally {
-      if (mounted) setState(() => _isSubmitting = false);
+  void _handleTap(BuildContext context, String preset) {
+    DshHaptics.selection();
+    Navigator.of(context).pop();
+    if (preset != currentPreset) {
+      unawaited(onSelect(preset));
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    final list = widget.options.isNotEmpty ? widget.options : _fallbackOptions;
+    final list = options.isNotEmpty ? options : _fallbackOptions;
 
     return SafeArea(
       child: Container(
@@ -124,29 +109,22 @@ class _PermissionPickerSheetState extends State<PermissionPickerSheet> {
               '控制桌面端 DSH 在当前会话中的文件写入与命令执行范围',
               style: TextStyle(color: DshColors.textSecondary, fontSize: 12),
             ),
-            if (_error != null) ...[
-              const SizedBox(height: 10),
-              Text(
-                _error!,
-                style: const TextStyle(color: DshColors.toolError, fontSize: 12),
-              ),
-            ],
             const SizedBox(height: 14),
             for (final opt in list)
               Padding(
                 padding: const EdgeInsets.only(bottom: 8),
                 child: InkWell(
                   borderRadius: BorderRadius.circular(12),
-                  onTap: _isSubmitting ? null : () => _handleTap(opt.value),
+                  onTap: () => _handleTap(context, opt.value),
                   child: Container(
                     padding: const EdgeInsets.all(12),
                     decoration: BoxDecoration(
-                      color: widget.currentPreset == opt.value
+                      color: currentPreset == opt.value
                           ? _presetColor(opt.value).withValues(alpha: 0.12)
                           : DshColors.bgElevated,
                       borderRadius: BorderRadius.circular(12),
                       border: Border.all(
-                        color: widget.currentPreset == opt.value
+                        color: currentPreset == opt.value
                             ? _presetColor(opt.value).withValues(alpha: 0.6)
                             : DshColors.border,
                       ),
@@ -185,7 +163,7 @@ class _PermissionPickerSheetState extends State<PermissionPickerSheet> {
                             ],
                           ),
                         ),
-                        if (widget.currentPreset == opt.value)
+                        if (currentPreset == opt.value)
                           Icon(
                             Icons.check_circle_rounded,
                             color: _presetColor(opt.value),

@@ -2,6 +2,7 @@ import 'package:dsh_remote/dsh_remote.dart';
 import 'package:flutter/material.dart';
 import '../../data/sessions_provider.dart';
 import '../../theme/dsh_colors.dart';
+import '../../utils/haptics.dart';
 import '../common/dsh_brand_logo.dart';
 
 class SessionDrawer extends StatefulWidget {
@@ -524,12 +525,16 @@ class _SessionDrawerState extends State<SessionDrawer> {
       child: InkWell(
         borderRadius: BorderRadius.circular(8),
         onTap: () {
+          DshHaptics.selection();
           Navigator.of(context).pop();
           if (!isCurrent) {
             widget.onSelectSession(s.sessionId, title);
           }
         },
-        onLongPress: () => _showSessionActions(provider, s, isPinned),
+        onLongPress: () {
+          DshHaptics.medium();
+          _showSessionActions(provider, s, isPinned);
+        },
         child: Container(
           padding: const EdgeInsets.fromLTRB(10, 7, 8, 7),
           decoration: BoxDecoration(

@@ -6,6 +6,7 @@ import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:provider/provider.dart';
 import '../../data/account_service.dart';
 import '../../theme/dsh_colors.dart';
+import '../../utils/haptics.dart';
 
 enum _PairingStep { scan, confirmHost, showCode }
 
@@ -45,6 +46,7 @@ class _QrPairingPageState extends State<QrPairingPage> {
     if (_isBusy || _step != _PairingStep.scan) return;
     final trimmed = rawText.trim();
     if (trimmed.isEmpty) return;
+    DshHaptics.light();
 
     setState(() {
       _isBusy = true;
@@ -110,6 +112,7 @@ class _QrPairingPageState extends State<QrPairingPage> {
       });
 
       final paired = await pairing.result;
+      DshHaptics.medium();
       await accountService.refreshUser();
       final connected =
           await accountService.connectHostById(paired.host.deviceId);

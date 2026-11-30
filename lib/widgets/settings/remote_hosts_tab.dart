@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 import '../../data/account_service.dart';
 import '../../theme/dsh_colors.dart';
+import '../../utils/haptics.dart';
 
 class RemoteHostsTab extends StatefulWidget {
   const RemoteHostsTab({super.key});
@@ -143,6 +144,7 @@ class _RemoteHostsTabState extends State<RemoteHostsTab> {
 
   Future<void> _connectHost(RemoteHost host) async {
     if (_connectingHostId != null) return;
+    DshHaptics.light();
     final account = context.read<AccountService>();
     final messenger = ScaffoldMessenger.of(context);
     setState(() => _connectingHostId = host.id);
@@ -251,17 +253,35 @@ class _RemoteHostsTabState extends State<RemoteHostsTab> {
                     ),
                     SizedBox(height: 2),
                     Text(
-                      '扫描 Windows DSH Remote 二维码绑定新设备',
+                      '扫描桌面端二维码绑定新设备',
                       style: TextStyle(
                         color: DshColors.textSecondary,
                         fontSize: 12,
                       ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                     ),
                   ],
                 ),
               ),
+              const SizedBox(width: 10),
               FilledButton(
+                style: FilledButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 8,
+                  ),
+                  minimumSize: const Size(0, 34),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(9),
+                  ),
+                  textStyle: const TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
                 onPressed: () async {
+                  DshHaptics.selection();
                   await context.push('/qr-pairing');
                   if (mounted) _refreshIfLoggedIn();
                 },

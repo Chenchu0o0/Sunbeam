@@ -1,6 +1,7 @@
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
 import '../../theme/dsh_colors.dart';
+import '../../utils/haptics.dart';
 
 typedef ModelSelectCallback = Future<void> Function({
   required String provider,
@@ -80,6 +81,7 @@ class _ModelPickerSheetState extends State<ModelPickerSheet> {
 
   Future<void> _applySelection(ModelInfo model, String? effort) async {
     if (_isSubmitting) return;
+    DshHaptics.selection();
     setState(() {
       _isSubmitting = true;
       _error = null;
@@ -274,6 +276,7 @@ class _ModelPickerSheetState extends State<ModelPickerSheet> {
         onTap: _isSubmitting
             ? null
             : () {
+                DshHaptics.selection();
                 if (model.efforts.isEmpty) {
                   _applySelection(model, null);
                 } else {
