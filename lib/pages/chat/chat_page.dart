@@ -1,13 +1,21 @@
+import 'dart:async';
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
+import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 import '../../data/account_service.dart';
 import '../../data/chat_provider.dart';
 import '../../theme/dsh_colors.dart';
 import '../../widgets/approval/approval_banner.dart';
+import '../../widgets/chat/model_picker_sheet.dart';
+import '../../widgets/chat/permission_picker_sheet.dart';
+import '../../widgets/chat/question_card.dart';
+import '../../widgets/chat/session_drawer.dart';
+import '../../widgets/chat/todo_progress_bar.dart';
 import '../../widgets/common/loading_indicator.dart';
-import '../../widgets/message/tool_card.dart';
+import '../../widgets/message/tool_group_card.dart';
 
 class ChatPage extends StatefulWidget {
   final String hostId;
@@ -27,8 +35,9 @@ class ChatPage extends StatefulWidget {
   State<ChatPage> createState() => _ChatPageState();
 }
 
-class _ChatPageState extends State<ChatPage> {
+class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   ChatProvider? _provider;
+  DshClient? _client;
   final _inputController = TextEditingController();
   final _scrollController = ScrollController();
   final _focusNode = FocusNode();
@@ -37,7 +46,9 @@ class _ChatPageState extends State<ChatPage> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     final client = context.read<AccountService>().activeClient;
+    _client = client;
     if (client != null) {
       final provider = ChatProvider(
         client: client,
@@ -46,6 +57,13 @@ class _ChatPageState extends State<ChatPage> {
       provider.addListener(_onProviderUpdate);
       provider.start();
       _provider = provider;
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _provider?.onAppResumed();
     }
   }
 
@@ -68,6 +86,7 @@ class _ChatPageState extends State<ChatPage> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _provider?.removeListener(_onProviderUpdate);
     _provider?.dispose();
     _inputController.dispose();
@@ -76,7 +95,7 @@ class _ChatPageState extends State<ChatPage> {
     super.dispose();
   }
 
-  Future<void> _sendMessage() async {
+  Future<void> _sendMessage({PromptMode mode = PromptMode.queue}) async {
     final provider = _provider;
     final text = _inputController.text.trim();
     if (provider == null || text.isEmpty || !provider.isConnected) return;
@@ -84,16 +103,81 @@ class _ChatPageState extends State<ChatPage> {
     _inputController.clear();
     _focusNode.requestFocus();
     try {
-      await provider.sendMessage(text);
+      await provider.sendMessage(text, mode: mode);
     } catch (_) {
-      // 错误信息已由 ChatProvider 记录并在横幅展示
+      // 错误信息由 ChatProvider 记录并在横幅展示
     }
+  }
+
+  Future<void> _createAndOpenSession() async {
+    final client = _client;
+    if (client == null) return;
+    try {
+      final created = await client.createSession();
+      if (!mounted) return;
+      context.pushReplacement(
+        '/chat/${widget.hostId}/${created.sessionId}',
+        extra: {
+          'hostName': widget.hostName,
+          'title': '新对话',
+        },
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('新建对话失败: $e')),
+      );
+    }
+  }
+
+  void _openModelPicker() {
+    final chatProvider = _provider;
+    if (chatProvider == null) return;
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => ModelPickerSheet(
+        catalog: chatProvider.modelCatalog,
+        currentSelection: chatProvider.selectedModel,
+        onRefresh: () async {
+          await chatProvider.loadMetadata();
+          return chatProvider.modelCatalog;
+        },
+        onSelect: ({
+          required String provider,
+          required String model,
+          String? reasoningEffort,
+        }) =>
+            chatProvider.selectModel(
+          provider: provider,
+          model: model,
+          reasoningEffort: reasoningEffort,
+        ),
+      ),
+    );
+  }
+
+  void _openPermissionPicker() {
+    final provider = _provider;
+    if (provider == null) return;
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => PermissionPickerSheet(
+        options: provider.permissionOptions,
+        currentPreset: provider.permissionPreset,
+        onSelect: provider.selectPermissionPreset,
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     final provider = _provider;
-    if (provider == null) {
+    final client = _client;
+    if (provider == null || client == null) {
       return Scaffold(
         appBar: AppBar(title: Text(widget.hostName)),
         body: const Center(
@@ -109,18 +193,39 @@ class _ChatPageState extends State<ChatPage> {
       value: provider,
       child: Scaffold(
         backgroundColor: DshColors.bgBase,
+        drawer: SessionDrawer(
+          client: client,
+          hostName: widget.hostName,
+          currentSessionId: widget.sessionId,
+          onSelectSession: (sessionId, title) {
+            context.pushReplacement(
+              '/chat/${widget.hostId}/$sessionId',
+              extra: {
+                'hostName': widget.hostName,
+                'title': title,
+              },
+            );
+          },
+          onCreateSession: _createAndOpenSession,
+          onSwitchHost: () => context.go('/hosts'),
+        ),
         appBar: _buildAppBar(),
         body: Column(
           children: [
             const _ConnectionBanner(),
+            const _TodoBarWrapper(),
             const _ApprovalStack(),
+            const _QuestionStack(),
             Expanded(
               child: _MessageList(scrollController: _scrollController),
             ),
-            _InputBar(
+            _InputIsland(
               controller: _inputController,
               focusNode: _focusNode,
-              onSend: _sendMessage,
+              onSendQueue: () => unawaited(_sendMessage(mode: PromptMode.queue)),
+              onSendSteer: () => unawaited(_sendMessage(mode: PromptMode.steer)),
+              onOpenModelPicker: _openModelPicker,
+              onOpenPermissionPicker: _openPermissionPicker,
             ),
           ],
         ),
@@ -173,10 +278,10 @@ class _ChatPageState extends State<ChatPage> {
         Consumer<ChatProvider>(
           builder: (_, provider, _) => provider.isRunning
               ? const Padding(
-                  padding: EdgeInsets.all(14),
+                  padding: EdgeInsets.symmetric(horizontal: 6),
                   child: SizedBox(
-                    width: 18,
-                    height: 18,
+                    width: 16,
+                    height: 16,
                     child: CircularProgressIndicator(
                       strokeWidth: 2,
                       valueColor: AlwaysStoppedAnimation<Color>(DshColors.accent),
@@ -184,6 +289,14 @@ class _ChatPageState extends State<ChatPage> {
                   ),
                 )
               : const SizedBox.shrink(),
+        ),
+        IconButton(
+          onPressed: _createAndOpenSession,
+          icon: const Icon(
+            Icons.add_comment_outlined,
+            color: DshColors.textSecondary,
+          ),
+          tooltip: '新建对话',
         ),
       ],
     );
@@ -206,7 +319,7 @@ class _ConnectionBanner extends StatelessWidget {
         final (label, color, showSpinner) = switch (state) {
           DshConnectionState.connecting => ('正在连接会话…', DshColors.toolRunning, true),
           DshConnectionState.reconnecting =>
-            ('连接中断，正在重连…', DshColors.toolRunning, true),
+            ('连接中断，正在重连同步…', DshColors.toolRunning, true),
           DshConnectionState.unauthorized =>
             ('登录凭据已失效，请重新登录', DshColors.toolError, false),
           DshConnectionState.closed => ('连接已关闭', DshColors.textSecondary, false),
@@ -260,6 +373,17 @@ class _ConnectionBanner extends StatelessWidget {
   }
 }
 
+class _TodoBarWrapper extends StatelessWidget {
+  const _TodoBarWrapper();
+
+  @override
+  Widget build(BuildContext context) {
+    return Consumer<ChatProvider>(
+      builder: (_, provider, _) => TodoProgressBar(todos: provider.todos),
+    );
+  }
+}
+
 class _ApprovalStack extends StatelessWidget {
   const _ApprovalStack();
 
@@ -288,6 +412,67 @@ class _ApprovalStack extends StatelessWidget {
       },
     );
   }
+}
+
+class _QuestionStack extends StatelessWidget {
+  const _QuestionStack();
+
+  @override
+  Widget build(BuildContext context) {
+    return Consumer<ChatProvider>(
+      builder: (_, provider, _) {
+        if (provider.pendingQuestions.isEmpty) return const SizedBox.shrink();
+
+        return Column(
+          children: provider.pendingQuestions.map((request) {
+            return QuestionCard(
+              key: ValueKey(request.eventId),
+              request: request,
+              onSubmit: (answers) => provider.answerQuestion(request, answers),
+              onReject: () => provider.rejectQuestion(request),
+            );
+          }).toList(),
+        );
+      },
+    );
+  }
+}
+
+sealed class _RenderEntry {
+  const _RenderEntry();
+}
+
+final class _SingleEntry extends _RenderEntry {
+  final ChatItem item;
+  const _SingleEntry(this.item);
+}
+
+final class _ToolGroupEntry extends _RenderEntry {
+  final List<ToolChatItem> tools;
+  const _ToolGroupEntry(this.tools);
+}
+
+List<_RenderEntry> _groupChatItems(List<ChatItem> items) {
+  final entries = <_RenderEntry>[];
+  var toolBuffer = <ToolChatItem>[];
+
+  void flushTools() {
+    if (toolBuffer.isNotEmpty) {
+      entries.add(_ToolGroupEntry(toolBuffer));
+      toolBuffer = <ToolChatItem>[];
+    }
+  }
+
+  for (final item in items) {
+    if (item is ToolChatItem) {
+      toolBuffer.add(item);
+    } else {
+      flushTools();
+      entries.add(_SingleEntry(item));
+    }
+  }
+  flushTools();
+  return entries;
 }
 
 class _MessageList extends StatelessWidget {
@@ -326,11 +511,51 @@ class _MessageList extends StatelessWidget {
           );
         }
 
+        final entries = _groupChatItems(items);
+        final hasHeader = provider.hasMoreHistory;
+        final totalCount = entries.length + (hasHeader ? 1 : 0);
+
         return ListView.builder(
           controller: scrollController,
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-          itemCount: items.length,
-          itemBuilder: (_, i) => _ChatItemTile(item: items[i]),
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+          itemCount: totalCount,
+          itemBuilder: (_, index) {
+            if (hasHeader && index == 0) {
+              return Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: Center(
+                  child: OutlinedButton.icon(
+                    onPressed: provider.isLoadingHistory
+                        ? null
+                        : provider.loadOlderHistory,
+                    icon: provider.isLoadingHistory
+                        ? const SizedBox(
+                            width: 14,
+                            height: 14,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.history_rounded, size: 16),
+                    label: Text(
+                      provider.isLoadingHistory ? '正在同步历史…' : '加载更早的桌面端历史消息',
+                      style: const TextStyle(fontSize: 12),
+                    ),
+                  ),
+                ),
+              );
+            }
+
+            final entry = entries[hasHeader ? index - 1 : index];
+            return switch (entry) {
+              _ToolGroupEntry(:final tools) => Padding(
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: ToolGroupCard(
+                    key: ValueKey('group_${tools.first.key}'),
+                    tools: tools,
+                  ),
+                ),
+              _SingleEntry(:final item) => _ChatItemTile(item: item),
+            };
+          },
         );
       },
     );
@@ -349,7 +574,7 @@ class _ChatItemTile extends StatelessWidget {
       AssistantChatItem assistant => _AssistantBubble(item: assistant),
       ToolChatItem tool => Padding(
           padding: const EdgeInsets.only(bottom: 10),
-          child: DshToolCard(key: ValueKey(tool.key), toolCall: tool),
+          child: ToolGroupCard(key: ValueKey(tool.key), tools: [tool]),
         ),
       NoticeChatItem notice => _NoticeBanner(item: notice),
     };
@@ -381,13 +606,15 @@ class _UserBubble extends StatelessWidget {
           ),
           Container(
             constraints: BoxConstraints(
-              maxWidth: MediaQuery.of(context).size.width * 0.78,
+              maxWidth: MediaQuery.of(context).size.width * 0.80,
             ),
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
             decoration: BoxDecoration(
               color: DshColors.accent.withValues(alpha: 0.15),
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: DshColors.accent.withValues(alpha: 0.3)),
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(
+                color: DshColors.accent.withValues(alpha: 0.3),
+              ),
             ),
             child: SelectableText(
               item.text,
@@ -416,7 +643,7 @@ class _AssistantBubble extends StatelessWidget {
     }
 
     return Padding(
-      padding: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.only(bottom: 14),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -430,25 +657,54 @@ class _AssistantBubble extends StatelessWidget {
                   fontWeight: FontWeight.w600,
                 ),
               ),
+              if (item.model != null && item.model!.isNotEmpty) ...[
+                const SizedBox(width: 6),
+                Text(
+                  item.model!,
+                  style: const TextStyle(
+                    color: DshColors.textTertiary,
+                    fontSize: 10,
+                    fontFamily: 'monospace',
+                  ),
+                ),
+              ],
               if (item.streaming) ...[
                 const SizedBox(width: 6),
                 const Text(
-                  '正在回复…',
-                  style: TextStyle(
-                    color: DshColors.accent,
-                    fontSize: 10,
-                  ),
+                  '正在生成…',
+                  style: TextStyle(color: DshColors.accent, fontSize: 10),
                 ),
               ] else if (item.interrupted) ...[
                 const SizedBox(width: 6),
                 const Text(
                   '已中断',
-                  style: TextStyle(
-                    color: DshColors.toolWarning,
-                    fontSize: 10,
-                  ),
+                  style: TextStyle(color: DshColors.toolWarning, fontSize: 10),
                 ),
               ],
+              const Spacer(),
+              if (item.text.isNotEmpty)
+                InkWell(
+                  borderRadius: BorderRadius.circular(6),
+                  onTap: () async {
+                    await Clipboard.setData(ClipboardData(text: item.text));
+                    if (context.mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(
+                          content: Text('已复制回复内容'),
+                          duration: Duration(seconds: 1),
+                        ),
+                      );
+                    }
+                  },
+                  child: const Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                    child: Icon(
+                      Icons.copy_rounded,
+                      size: 14,
+                      color: DshColors.textTertiary,
+                    ),
+                  ),
+                ),
             ],
           ),
           const SizedBox(height: 4),
@@ -460,12 +716,12 @@ class _AssistantBubble extends StatelessWidget {
           if (item.text.isNotEmpty)
             Container(
               constraints: BoxConstraints(
-                maxWidth: MediaQuery.of(context).size.width * 0.88,
+                maxWidth: MediaQuery.of(context).size.width * 0.92,
               ),
               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
               decoration: BoxDecoration(
                 color: DshColors.bgSurface,
-                borderRadius: BorderRadius.circular(12),
+                borderRadius: BorderRadius.circular(14),
                 border: Border.all(color: DshColors.border),
               ),
               child: MarkdownBody(
@@ -477,7 +733,22 @@ class _AssistantBubble extends StatelessWidget {
                   p: const TextStyle(
                     color: DshColors.textPrimary,
                     fontSize: 14,
-                    height: 1.5,
+                    height: 1.55,
+                  ),
+                  h1: const TextStyle(
+                    color: DshColors.textPrimary,
+                    fontSize: 18,
+                    fontWeight: FontWeight.bold,
+                  ),
+                  h2: const TextStyle(
+                    color: DshColors.textPrimary,
+                    fontSize: 16,
+                    fontWeight: FontWeight.bold,
+                  ),
+                  h3: const TextStyle(
+                    color: DshColors.textPrimary,
+                    fontSize: 15,
+                    fontWeight: FontWeight.w600,
                   ),
                   code: const TextStyle(
                     color: DshColors.accentSecondary,
@@ -485,6 +756,7 @@ class _AssistantBubble extends StatelessWidget {
                     fontFamily: 'monospace',
                     fontSize: 12,
                   ),
+                  codeblockPadding: const EdgeInsets.all(12),
                   codeblockDecoration: BoxDecoration(
                     color: DshColors.bgElevated,
                     borderRadius: BorderRadius.circular(8),
@@ -514,19 +786,19 @@ class _ReasoningBoxState extends State<_ReasoningBox> {
   @override
   Widget build(BuildContext context) {
     return Container(
-      decoration: BoxDecoration(
-        color: DshColors.bgElevated,
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: DshColors.borderLight),
+      decoration: const BoxDecoration(
+        border: Border(
+          left: BorderSide(color: DshColors.border, width: 2),
+        ),
       ),
+      padding: const EdgeInsets.only(left: 10),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           InkWell(
-            borderRadius: BorderRadius.circular(8),
             onTap: () => setState(() => _expanded = !_expanded),
             child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              padding: const EdgeInsets.symmetric(vertical: 4),
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
@@ -540,7 +812,7 @@ class _ReasoningBoxState extends State<_ReasoningBox> {
                     '思考过程',
                     style: TextStyle(
                       color: DshColors.textSecondary,
-                      fontSize: 11,
+                      fontSize: 12,
                     ),
                   ),
                   const SizedBox(width: 4),
@@ -555,13 +827,13 @@ class _ReasoningBoxState extends State<_ReasoningBox> {
           ),
           if (_expanded)
             Padding(
-              padding: const EdgeInsets.fromLTRB(10, 0, 10, 10),
+              padding: const EdgeInsets.only(top: 4, bottom: 4),
               child: SelectableText(
                 widget.reasoning,
                 style: const TextStyle(
                   color: DshColors.textTertiary,
                   fontSize: 12,
-                  height: 1.4,
+                  height: 1.45,
                 ),
               ),
             ),
@@ -600,91 +872,191 @@ class _NoticeBanner extends StatelessWidget {
   }
 }
 
-class _InputBar extends StatelessWidget {
+class _InputIsland extends StatelessWidget {
   final TextEditingController controller;
   final FocusNode focusNode;
-  final VoidCallback onSend;
+  final VoidCallback onSendQueue;
+  final VoidCallback onSendSteer;
+  final VoidCallback onOpenModelPicker;
+  final VoidCallback onOpenPermissionPicker;
 
-  const _InputBar({
+  const _InputIsland({
     required this.controller,
     required this.focusNode,
-    required this.onSend,
+    required this.onSendQueue,
+    required this.onSendSteer,
+    required this.onOpenModelPicker,
+    required this.onOpenPermissionPicker,
   });
+
+  String _permissionLabel(String? preset) {
+    return switch (preset) {
+      'read-only' => '只读',
+      'workspace-write' => '工作区可写',
+      'auto' => '智能自动',
+      'danger-full-access' => '完全权限',
+      null || '' => '权限',
+      _ => preset,
+    };
+  }
 
   @override
   Widget build(BuildContext context) {
-    return Container(
+    return Padding(
       padding: EdgeInsets.fromLTRB(
-        16,
-        8,
-        16,
-        8 + MediaQuery.of(context).padding.bottom,
-      ),
-      decoration: const BoxDecoration(
-        color: DshColors.bgSurface,
-        border: Border(top: BorderSide(color: DshColors.border)),
+        12,
+        4,
+        12,
+        10 + MediaQuery.of(context).padding.bottom,
       ),
       child: Consumer<ChatProvider>(
         builder: (_, provider, _) {
           final canSend = provider.isConnected && !provider.isSending;
+          final selectedModel = provider.selectedModel;
+          final modelLabel = selectedModel == null
+              ? '选择模型'
+              : (selectedModel.reasoningEffort != null &&
+                      selectedModel.reasoningEffort!.isNotEmpty
+                  ? '${selectedModel.model} · ${selectedModel.reasoningEffort}'
+                  : selectedModel.model);
+          final permLabel = _permissionLabel(provider.permissionPreset);
+          final inbox = provider.inbox;
 
-          return Row(
-            crossAxisAlignment: CrossAxisAlignment.end,
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Expanded(
-                child: Container(
+              if (inbox.isNotEmpty)
+                Container(
+                  margin: const EdgeInsets.only(bottom: 6),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 6,
+                  ),
                   decoration: BoxDecoration(
                     color: DshColors.bgElevated,
-                    borderRadius: BorderRadius.circular(12),
+                    borderRadius: BorderRadius.circular(10),
                     border: Border.all(color: DshColors.border),
                   ),
-                  child: TextField(
-                    controller: controller,
-                    focusNode: focusNode,
-                    enabled: canSend,
-                    maxLines: 5,
-                    minLines: 1,
-                    style: const TextStyle(
-                      color: DshColors.textPrimary,
-                      fontSize: 14,
-                    ),
-                    decoration: InputDecoration(
-                      hintText: provider.isRunning
-                          ? '可继续排队发送消息…'
-                          : (canSend ? '发送消息…' : '等待连接…'),
-                      hintStyle: const TextStyle(
-                        color: DshColors.textTertiary,
+                  child: Row(
+                    children: [
+                      const Icon(
+                        Icons.schedule_send_rounded,
+                        size: 14,
+                        color: DshColors.toolRunning,
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          '排队消息 (${inbox.length})：${inbox.first.text}',
+                          style: const TextStyle(
+                            color: DshColors.textSecondary,
+                            fontSize: 11,
+                          ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              Container(
+                decoration: BoxDecoration(
+                  color: DshColors.bgSurface,
+                  borderRadius: BorderRadius.circular(18),
+                  border: Border.all(color: DshColors.border),
+                ),
+                padding: const EdgeInsets.fromLTRB(12, 6, 10, 8),
+                child: Column(
+                  children: [
+                    TextField(
+                      controller: controller,
+                      focusNode: focusNode,
+                      enabled: canSend,
+                      maxLines: 5,
+                      minLines: 1,
+                      style: const TextStyle(
+                        color: DshColors.textPrimary,
                         fontSize: 14,
                       ),
-                      border: InputBorder.none,
-                      contentPadding: const EdgeInsets.symmetric(
-                        horizontal: 14,
-                        vertical: 10,
+                      decoration: InputDecoration(
+                        filled: false,
+                        border: InputBorder.none,
+                        enabledBorder: InputBorder.none,
+                        focusedBorder: InputBorder.none,
+                        hintText: provider.isRunning
+                            ? '输入消息以排队或立即插话…'
+                            : (canSend ? '向桌面端 DSH 发送指令…' : '等待连接…'),
+                        hintStyle: const TextStyle(
+                          color: DshColors.textTertiary,
+                          fontSize: 14,
+                        ),
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 4,
+                          vertical: 8,
+                        ),
                       ),
+                      textInputAction: TextInputAction.newline,
                     ),
-                    textInputAction: TextInputAction.newline,
-                  ),
-                ),
-              ),
-              const SizedBox(width: 10),
-              if (provider.isRunning)
-                Padding(
-                  padding: const EdgeInsets.only(right: 8),
-                  child: IconButton.filled(
-                    onPressed: provider.cancelRun,
-                    style: IconButton.styleFrom(
-                      backgroundColor: DshColors.toolError.withValues(alpha: 0.18),
-                      foregroundColor: DshColors.toolError,
-                      fixedSize: const Size(44, 44),
+                    const SizedBox(height: 6),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: SingleChildScrollView(
+                            scrollDirection: Axis.horizontal,
+                            child: Row(
+                              children: [
+                                _ToolbarChip(
+                                  icon: Icons.auto_awesome_outlined,
+                                  label: modelLabel,
+                                  onTap: provider.isConnected
+                                      ? onOpenModelPicker
+                                      : null,
+                                ),
+                                const SizedBox(width: 8),
+                                _ToolbarChip(
+                                  icon: Icons.shield_outlined,
+                                  label: permLabel,
+                                  onTap: provider.isConnected
+                                      ? onOpenPermissionPicker
+                                      : null,
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        if (provider.isRunning) ...[
+                          _SteerButton(
+                            canSend: canSend,
+                            controller: controller,
+                            onTap: onSendSteer,
+                          ),
+                          const SizedBox(width: 6),
+                          IconButton.filled(
+                            onPressed: provider.cancelRun,
+                            style: IconButton.styleFrom(
+                              backgroundColor:
+                                  DshColors.toolError.withValues(alpha: 0.18),
+                              foregroundColor: DshColors.toolError,
+                              fixedSize: const Size(36, 36),
+                              padding: EdgeInsets.zero,
+                            ),
+                            icon: const Icon(Icons.stop_rounded, size: 18),
+                            tooltip: '停止执行',
+                          ),
+                          const SizedBox(width: 6),
+                        ],
+                        _SendButton(
+                          canSend: canSend,
+                          onSend: onSendQueue,
+                          controller: controller,
+                          isQueueMode: provider.isRunning,
+                        ),
+                      ],
                     ),
-                    icon: const Icon(Icons.stop_rounded),
-                    tooltip: '停止执行',
-                  ),
+                  ],
                 ),
-              _SendButton(
-                canSend: canSend,
-                onSend: onSend,
-                controller: controller,
               ),
             ],
           );
@@ -694,15 +1066,134 @@ class _InputBar extends StatelessWidget {
   }
 }
 
+class _ToolbarChip extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final VoidCallback? onTap;
+
+  const _ToolbarChip({
+    required this.icon,
+    required this.label,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      borderRadius: BorderRadius.circular(20),
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        decoration: BoxDecoration(
+          color: DshColors.bgElevated,
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(color: DshColors.border),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 14, color: DshColors.accent),
+            const SizedBox(width: 5),
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 140),
+              child: Text(
+                label,
+                style: const TextStyle(
+                  color: DshColors.textPrimary,
+                  fontSize: 12,
+                ),
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+            const SizedBox(width: 2),
+            const Icon(
+              Icons.keyboard_arrow_down_rounded,
+              size: 14,
+              color: DshColors.textTertiary,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _SteerButton extends StatelessWidget {
+  final bool canSend;
+  final TextEditingController controller;
+  final VoidCallback onTap;
+
+  const _SteerButton({
+    required this.canSend,
+    required this.controller,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return ValueListenableBuilder<TextEditingValue>(
+      valueListenable: controller,
+      builder: (_, value, _) {
+        final active = canSend && value.text.trim().isNotEmpty;
+        return Tooltip(
+          message: '立即插话',
+          child: InkWell(
+            borderRadius: BorderRadius.circular(18),
+            onTap: active ? onTap : null,
+            child: Container(
+              height: 36,
+              padding: const EdgeInsets.symmetric(horizontal: 10),
+              decoration: BoxDecoration(
+                color: active
+                    ? DshColors.toolRunning.withValues(alpha: 0.16)
+                    : DshColors.bgElevated,
+                borderRadius: BorderRadius.circular(18),
+                border: Border.all(
+                  color: active ? DshColors.toolRunning : DshColors.border,
+                ),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    Icons.bolt_rounded,
+                    size: 15,
+                    color: active
+                        ? DshColors.toolRunning
+                        : DshColors.textTertiary,
+                  ),
+                  const SizedBox(width: 2),
+                  Text(
+                    '插话',
+                    style: TextStyle(
+                      color: active
+                          ? DshColors.toolRunning
+                          : DshColors.textTertiary,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
 class _SendButton extends StatelessWidget {
   final bool canSend;
   final VoidCallback onSend;
   final TextEditingController controller;
+  final bool isQueueMode;
 
   const _SendButton({
     required this.canSend,
     required this.onSend,
     required this.controller,
+    this.isQueueMode = false,
   });
 
   @override
@@ -717,19 +1208,21 @@ class _SendButton extends StatelessWidget {
           onTap: active ? onSend : null,
           child: AnimatedContainer(
             duration: const Duration(milliseconds: 150),
-            width: 44,
-            height: 44,
+            width: 36,
+            height: 36,
             decoration: BoxDecoration(
               color: active ? DshColors.accent : DshColors.bgElevated,
-              borderRadius: BorderRadius.circular(12),
+              shape: BoxShape.circle,
               border: Border.all(
                 color: active ? DshColors.accent : DshColors.border,
               ),
             ),
             child: Icon(
-              Icons.arrow_upward_rounded,
+              isQueueMode
+                  ? Icons.playlist_add_rounded
+                  : Icons.arrow_upward_rounded,
               color: active ? Colors.white : DshColors.textTertiary,
-              size: 20,
+              size: 18,
             ),
           ),
         );
