@@ -61,7 +61,7 @@ class _PluginsSettingsTabState extends State<PluginsSettingsTab> {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
-              '操作失败: ${result.error?.message ?? '请检查桌面端状态'}',
+              '操作失败: ${result.error?.diagnostic ?? result.error?.code ?? '请检查桌面端状态'}',
             ),
           ),
         );
@@ -329,7 +329,7 @@ class _BundleCard extends StatelessWidget {
                 if (bundle.error != null) ...[
                   const SizedBox(height: 6),
                   Text(
-                    bundle.error!.message,
+                    bundle.error!.diagnostic ?? bundle.error!.code,
                     style: const TextStyle(
                       color: DshColors.toolError,
                       fontSize: 11,
