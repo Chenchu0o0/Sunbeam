@@ -276,6 +276,22 @@ class _ChatComposerBarState extends State<ChatComposerBar> {
                     enabled: canSend,
                     maxLines: 5,
                     minLines: 1,
+                    contextMenuBuilder: (context, editableTextState) {
+                      final buttonItems = editableTextState
+                          .contextMenuButtonItems
+                          .where(
+                            (item) =>
+                                item.type != ContextMenuButtonType.liveTextInput,
+                          )
+                          .toList(growable: false);
+                      if (buttonItems.isEmpty) {
+                        return const SizedBox.shrink();
+                      }
+                      return AdaptiveTextSelectionToolbar.buttonItems(
+                        anchors: editableTextState.contextMenuAnchors,
+                        buttonItems: buttonItems,
+                      );
+                    },
                     style: TextStyle(
                       color: p.textPrimary,
                       fontSize: 14,

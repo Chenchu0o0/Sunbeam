@@ -4,7 +4,7 @@ import 'package:flutter/material.dart';
 /// 主界面 Gemini 风格多色动态环境光效层：
 /// - 在底层缓慢漂移 3 团径向渐变光晕，颜色由用户选定的 [colors] 驱动（非固定绿色）。
 /// - [isActive] 为 true（如 AI 正在思考或流式回复）时适度提升亮度与律动幅度。
-/// - 切后台自动停止动画、整体包裹 RepaintBoundary，兼顾流畅度与省电。
+/// - 切后台自动停止动画、量化步进至 ~24fps、整体包裹 RepaintBoundary，兼顾流畅与省电。
 class AmbientGlowBackdrop extends StatefulWidget {
   final bool enabled;
   final bool isActive;
@@ -119,11 +119,15 @@ class _AmbientGlowPainter extends CustomPainter {
     required this.isActive,
   });
 
+  // 量化到约 22.5fps（16s / 360 步），避免 120Hz 高刷屏全屏高频重绘耗电
+  int get _quantizedStep => (progress * 360).floor();
+
   @override
   void paint(Canvas canvas, Size size) {
     if (size.isEmpty || colors.isEmpty) return;
 
-    final theta = progress * math.pi * 2;
+    final quantizedProgress = _quantizedStep / 360.0;
+    final theta = quantizedProgress * math.pi * 2;
     final shortest = size.shortestSide;
     final baseAlpha = isDark
         ? (isActive ? 0.25 : 0.16)
@@ -172,14 +176,16 @@ class _AmbientGlowPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _AmbientGlowPainter oldDelegate) {
-    return oldDelegate.progress != progress ||
+    return oldDelegate._quantizedStep != _quantizedStep ||
         oldDelegate.isDark != isDark ||
         oldDelegate.isActive != isActive ||
         oldDelegate.colors != colors;
   }
 }
 
-/// 输入胶囊流光边框：聚焦输入或 AI 流式输出时沿圆角边框流动多色微光。
+/// 输入胶囊流光边框：
+/// - 始终维持完全稳定的单套 Widget 树层级，聚焦/失焦不销毁重建内部 TextField，
+///   彻底避免 iOS 焦点抖动误弹系统 Scan Text 菜单。
 class GlowComposerFrame extends StatefulWidget {
   final bool enabled;
   final bool active;
@@ -259,86 +265,74 @@ class _GlowComposerFrameState extends State<GlowComposerFrame>
 
   @override
   Widget build(BuildContext context) {
-    final shadowColor = _shouldAnimate
+    final animate = _shouldAnimate;
+    final sweepColors = animate
+        ? <Color>[...widget.colors, widget.colors.first]
+        : const <Color>[];
+    final shadowColor = animate
         ? widget.colors.first.withValues(alpha: widget.isDark ? 0.24 : 0.16)
         : Colors.black.withValues(alpha: widget.isDark ? 0.25 : 0.04);
 
-    if (!_shouldAnimate) {
-      return AnimatedContainer(
-        duration: const Duration(milliseconds: 220),
+    return AnimatedBuilder(
+      animation: _controller,
+      builder: (_, child) => DecoratedBox(
         decoration: BoxDecoration(
-          color: widget.backgroundColor,
           borderRadius: BorderRadius.circular(widget.borderRadius),
-          border: Border.all(color: widget.idleBorderColor),
           boxShadow: [
             BoxShadow(
               color: shadowColor,
-              blurRadius: 12,
-              offset: const Offset(0, 3),
+              blurRadius: animate ? 18 : 12,
+              offset: Offset(0, animate ? 4 : 3),
             ),
           ],
         ),
+        child: CustomPaint(
+          painter: _FrameBorderPainter(
+            animate: animate,
+            progress: _controller.value,
+            colors: sweepColors,
+            idleBorderColor: widget.idleBorderColor,
+            borderRadius: widget.borderRadius,
+            strokeWidth: animate ? 1.6 : 1.0,
+          ),
+          child: child,
+        ),
+      ),
+      child: Container(
+        margin: const EdgeInsets.all(1.5),
+        decoration: BoxDecoration(
+          color: widget.backgroundColor,
+          borderRadius: BorderRadius.circular(widget.borderRadius - 1.5),
+        ),
         child: widget.child,
-      );
-    }
-
-    return AnimatedBuilder(
-      animation: _controller,
-      builder: (_, child) {
-        final sweepColors = <Color>[
-          ...widget.colors,
-          widget.colors.first,
-        ];
-        return DecoratedBox(
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(widget.borderRadius),
-            boxShadow: [
-              BoxShadow(
-                color: shadowColor,
-                blurRadius: 18,
-                offset: const Offset(0, 4),
-              ),
-            ],
-          ),
-          child: CustomPaint(
-            painter: _SweepBorderPainter(
-              progress: _controller.value,
-              colors: sweepColors,
-              borderRadius: widget.borderRadius,
-              strokeWidth: 1.6,
-            ),
-            child: Container(
-              margin: const EdgeInsets.all(1.5),
-              decoration: BoxDecoration(
-                color: widget.backgroundColor,
-                borderRadius: BorderRadius.circular(widget.borderRadius - 1.5),
-              ),
-              child: child,
-            ),
-          ),
-        );
-      },
-      child: widget.child,
+      ),
     );
   }
 }
 
-class _SweepBorderPainter extends CustomPainter {
+class _FrameBorderPainter extends CustomPainter {
+  final bool animate;
   final double progress;
   final List<Color> colors;
+  final Color idleBorderColor;
   final double borderRadius;
   final double strokeWidth;
 
-  const _SweepBorderPainter({
+  const _FrameBorderPainter({
+    required this.animate,
     required this.progress,
     required this.colors,
+    required this.idleBorderColor,
     required this.borderRadius,
     required this.strokeWidth,
   });
 
+  // 量化到 ~36fps（5s / 180 步）降低流光边框 GPU 开销
+  int get _quantizedStep => animate ? (progress * 180).floor() : 0;
+
   @override
   void paint(Canvas canvas, Size size) {
-    if (size.isEmpty || colors.isEmpty) return;
+    if (size.isEmpty) return;
 
     final rect = Offset.zero & size;
     final rrect = RRect.fromRectAndRadius(
@@ -347,19 +341,28 @@ class _SweepBorderPainter extends CustomPainter {
     );
     final paint = Paint()
       ..style = PaintingStyle.stroke
-      ..strokeWidth = strokeWidth
-      ..shader = SweepGradient(
+      ..strokeWidth = strokeWidth;
+
+    if (animate && colors.isNotEmpty) {
+      final quantizedProgress = _quantizedStep / 180.0;
+      paint.shader = SweepGradient(
         colors: colors,
-        transform: GradientRotation(progress * math.pi * 2),
+        transform: GradientRotation(quantizedProgress * math.pi * 2),
       ).createShader(rect);
+    } else {
+      paint.color = idleBorderColor;
+    }
 
     canvas.drawRRect(rrect, paint);
   }
 
   @override
-  bool shouldRepaint(covariant _SweepBorderPainter oldDelegate) {
-    return oldDelegate.progress != progress ||
+  bool shouldRepaint(covariant _FrameBorderPainter oldDelegate) {
+    return oldDelegate.animate != animate ||
+        oldDelegate._quantizedStep != _quantizedStep ||
+        oldDelegate.idleBorderColor != idleBorderColor ||
         oldDelegate.colors != colors ||
-        oldDelegate.borderRadius != borderRadius;
+        oldDelegate.borderRadius != borderRadius ||
+        oldDelegate.strokeWidth != strokeWidth;
   }
 }

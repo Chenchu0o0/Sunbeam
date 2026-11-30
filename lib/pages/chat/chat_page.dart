@@ -232,6 +232,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   void _switchToSession(String sessionId, String title) {
     final client = _boundClient;
     if (client == null) return;
+    _dismissKeyboard();
     _saveCurrentDraft();
     setState(() {
       _activeSessionId = sessionId;
@@ -242,6 +243,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   }
 
   Future<void> _startNewBlankSession({String? workspaceId}) async {
+    _dismissKeyboard();
     _saveCurrentDraft();
     setState(() {
       if (workspaceId != null) {
@@ -254,7 +256,25 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     _restoreDraftFor(null);
   }
 
-  Future<ChatProvider?> _ensureActiveChatProvider() async {
+  void _dismissKeyboard() {
+    FocusManager.instance.primaryFocus?.unfocus();
+  }
+
+  String _deriveSessionTitle(String firstPrompt) {
+    final normalized = firstPrompt
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim()
+        .replaceFirst(RegExp(r'^[，。！？、,.!?:;"“”‘’/\s]+'), '')
+        .trim();
+    if (normalized.isEmpty) return '新对话';
+    final runes = normalized.runes.toList(growable: false);
+    if (runes.length <= 18) return normalized;
+    return '${String.fromCharCodes(runes.take(18))}…';
+  }
+
+  Future<ChatProvider?> _ensureActiveChatProvider({
+    String? initialTitle,
+  }) async {
     final client = _boundClient;
     if (client == null) return null;
     if (_chatProvider != null) return _chatProvider;
@@ -284,9 +304,20 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         unawaited(newProvider.selectPermissionPreset(_draftPermPreset!));
       }
 
+      final resolvedTitle = (initialTitle != null && initialTitle.isNotEmpty)
+          ? initialTitle
+          : '新对话';
+      if (initialTitle != null && initialTitle.isNotEmpty) {
+        unawaited(
+          client
+              .renameSession(created.sessionId, initialTitle)
+              .catchError((_) => initialTitle),
+        );
+      }
+
       setState(() {
         _activeSessionId = created.sessionId;
-        _activeSessionTitle = '新会话';
+        _activeSessionTitle = resolvedTitle;
         _chatProvider = newProvider;
       });
       return newProvider;
@@ -339,15 +370,32 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     DshHaptics.light();
     _draftsBySession.remove(_draftKeyFor(_activeSessionId));
     _inputController.clear();
-    _focusNode.requestFocus();
+    _dismissKeyboard();
 
     if (_isBuiltInImmediateCommand(text)) {
       await _executeSlashCommand(text);
       return;
     }
 
-    final chatProvider = await _ensureActiveChatProvider();
+    final wasBlank = _chatProvider == null;
+    final derivedTitle = _deriveSessionTitle(text);
+    final chatProvider = await _ensureActiveChatProvider(
+      initialTitle: wasBlank ? derivedTitle : null,
+    );
     if (chatProvider == null) return;
+
+    if (!wasBlank &&
+        chatProvider.items.isEmpty &&
+        (_activeSessionTitle == null ||
+            _activeSessionTitle == '新对话' ||
+            _activeSessionTitle == '新会话')) {
+      setState(() => _activeSessionTitle = derivedTitle);
+      unawaited(
+        client
+            .renameSession(chatProvider.sessionId, derivedTitle)
+            .catchError((_) => derivedTitle),
+      );
+    }
 
     try {
       await chatProvider.sendMessage(text, mode: mode);
@@ -368,6 +416,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   }
 
   void _openModelPicker() {
+    _dismissKeyboard();
     final client = _boundClient;
     if (client == null) {
       context.push('/settings?tab=0');
@@ -416,6 +465,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   }
 
   void _openPermissionPicker() {
+    _dismissKeyboard();
     final client = _boundClient;
     if (client == null) {
       context.push('/settings?tab=0');
@@ -612,10 +662,17 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                 child: const SizedBox.expand(),
               ),
             ),
-            title: _buildAppBarTitle(p, account, chatProvider),
+            title: GestureDetector(
+              behavior: HitTestBehavior.translucent,
+              onTap: _dismissKeyboard,
+              child: _buildAppBarTitle(p, account, chatProvider),
+            ),
             actions: [
               IconButton(
-                onPressed: () => _startNewBlankSession(),
+                onPressed: () {
+                  _dismissKeyboard();
+                  _startNewBlankSession();
+                },
                 icon: Icon(
                   Icons.add_comment_outlined,
                   color: p.textSecondary,
@@ -624,7 +681,10 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                 tooltip: '新会话',
               ),
               IconButton(
-                onPressed: () => context.push('/settings?tab=0'),
+                onPressed: () {
+                  _dismissKeyboard();
+                  context.push('/settings?tab=0');
+                },
                 icon: Icon(
                   Icons.tune_rounded,
                   color: p.textSecondary,
@@ -643,10 +703,14 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                     const _ApprovalStack(),
                     const _QuestionStack(),
                     Expanded(
-                      child: ChatMessageList(
-                        scrollController: _scrollController,
-                        emptyPlaceholder: _buildHeroCenter(p, account),
-                        onQuoteOrReuse: _insertTextIntoComposer,
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.translucent,
+                        onTap: _dismissKeyboard,
+                        child: ChatMessageList(
+                          scrollController: _scrollController,
+                          emptyPlaceholder: _buildHeroCenter(p, account),
+                          onQuoteOrReuse: _insertTextIntoComposer,
+                        ),
                       ),
                     ),
                     _buildComposerArea(chatProvider),
@@ -726,11 +790,16 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     return Column(
       children: [
         Expanded(
-          child: Center(
-            child: SingleChildScrollView(
-              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-              padding: const EdgeInsets.symmetric(horizontal: 24),
-              child: _buildHeroCenter(p, account),
+          child: GestureDetector(
+            behavior: HitTestBehavior.translucent,
+            onTap: _dismissKeyboard,
+            child: Center(
+              child: SingleChildScrollView(
+                keyboardDismissBehavior:
+                    ScrollViewKeyboardDismissBehavior.onDrag,
+                padding: const EdgeInsets.symmetric(horizontal: 24),
+                child: _buildHeroCenter(p, account),
+              ),
             ),
           ),
         ),
