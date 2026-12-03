@@ -30,8 +30,6 @@ class AccountService extends ChangeNotifier {
   bool _manualDisconnect = false;
   bool _appInForeground = true;
   bool _networkChangedInBackground = false;
-  bool _isProbingHealth = false;
-  DateTime? _backgroundedAt;
   int _connectGeneration = 0;
   int _reconnectAttempts = 0;
   Timer? _reconnectTimer;
@@ -206,16 +204,11 @@ class AccountService extends ChangeNotifier {
     _appInForeground = foreground;
 
     if (!foreground) {
-      _backgroundedAt = DateTime.now();
       _reconnectTimer?.cancel();
       _reconnectTimer = null;
       return;
     }
 
-    final awayDuration = _backgroundedAt != null
-        ? DateTime.now().difference(_backgroundedAt!)
-        : null;
-    _backgroundedAt = null;
     final changedInBackground = _networkChangedInBackground;
     _networkChangedInBackground = false;
 
@@ -229,41 +222,6 @@ class AccountService extends ChangeNotifier {
         forceReset: changedInBackground,
         delay: const Duration(milliseconds: 150),
       );
-      return;
-    }
-
-    // iOS 切后台超过 10 秒后，底层 Socket 可能被挂起成“假在线”，回前台主动快速探活
-    if (_activeClient != null &&
-        (awayDuration == null || awayDuration.inSeconds >= 10)) {
-      unawaited(_probeActiveConnectionHealth());
-    }
-  }
-
-  Future<void> _probeActiveConnectionHealth() async {
-    final client = _activeClient;
-    if (client == null ||
-        _isProbingHealth ||
-        _manualDisconnect ||
-        !_appInForeground) {
-      return;
-    }
-    _isProbingHealth = true;
-    try {
-      await client.listSessions().timeout(const Duration(seconds: 3));
-    } catch (e) {
-      debugPrint('[AccountService] foreground health probe failed: $e');
-      if (identical(_activeClient, client) &&
-          !_manualDisconnect &&
-          _appInForeground &&
-          _lastDesiredHost != null) {
-        _reconnectAttempts = 0;
-        _scheduleReconnect(
-          forceReset: true,
-          delay: const Duration(milliseconds: 100),
-        );
-      }
-    } finally {
-      _isProbingHealth = false;
     }
   }
 
@@ -294,29 +252,15 @@ class AccountService extends ChangeNotifier {
     if (!forceReset && (_connectionState?.isConnected ?? false)) return;
 
     _reconnectAttempts++;
-    if (forceReset) {
-      await _releaseActiveClientOnly();
-    }
 
     try {
-      await connectHost(target);
+      await connectHost(target, forceReplace: forceReset);
     } catch (e) {
       debugPrint('[AccountService] reconnect attempt failed: $e');
       if (!_manualDisconnect && _appInForeground) {
         _scheduleReconnect();
       }
     }
-  }
-
-  Future<void> _releaseActiveClientOnly() async {
-    _connectGeneration++;
-    final old = _activeClient;
-    _activeClient = null;
-    _connectionState = null;
-    if (old != null) {
-      await old.close();
-    }
-    notifyListeners();
   }
 
   Future<void> configureServer(String? serverUrl) async {
@@ -462,8 +406,10 @@ class AccountService extends ChangeNotifier {
     RemoteHost host, {
     HostTrustPrompt? confirmNewHost,
     void Function(RemoteConnectionState state)? onState,
+    bool forceReplace = false,
   }) async {
-    if (_connectedHost?.id == host.id &&
+    if (!forceReplace &&
+        _connectedHost?.id == host.id &&
         _activeClient != null &&
         (_connectionState?.isConnected ?? false)) {
       return _activeClient!;
@@ -476,10 +422,6 @@ class AccountService extends ChangeNotifier {
 
     final gen = ++_connectGeneration;
     final previous = _activeClient;
-    _activeClient = null;
-    if (previous != null) {
-      await previous.close();
-    }
 
     final client = await account.connectHost(
       host,
@@ -517,6 +459,9 @@ class AccountService extends ChangeNotifier {
     }
     unawaited(_secretStore.write(_lastHostIdKey, host.id));
     notifyListeners();
+    if (previous != null && !identical(previous, client)) {
+      unawaited(previous.close());
+    }
     return client;
   }
 

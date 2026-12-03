@@ -8,7 +8,7 @@ import 'package:flutter/foundation.dart';
 class SessionsProvider extends ChangeNotifier {
   static const List<int> _reconnectBackoffSeconds = [1, 2, 5];
 
-  final DshClient client;
+  DshClient _client;
 
   List<SessionSummary> _sessions = const [];
   List<Workspace> _workspaces = const [];
@@ -29,7 +29,9 @@ class SessionsProvider extends ChangeNotifier {
   bool _started = false;
   bool _disposed = false;
 
-  SessionsProvider({required this.client});
+  SessionsProvider({required DshClient client}) : _client = client;
+
+  DshClient get client => _client;
 
   List<Workspace> get workspaces => _workspaces;
   Set<String> get archivedSessionIds => _archivedSessionIds;
@@ -80,6 +82,27 @@ class SessionsProvider extends ChangeNotifier {
     unawaited(refresh());
     _subscribeWorkspaces();
     _subscribeControl();
+  }
+
+  /// 同主机重连后原位换绑客户端，保留现有侧边栏列表不闪白，仅重订阅实时推送并静默对齐。
+  void rebindClient(DshClient nextClient) {
+    if (_disposed || identical(_client, nextClient)) return;
+    _workspaceReconnectTimer?.cancel();
+    _workspaceReconnectTimer = null;
+    _controlReconnectTimer?.cancel();
+    _controlReconnectTimer = null;
+    unawaited(_workspaceSub?.cancel());
+    _workspaceSub = null;
+    unawaited(_controlSub?.cancel());
+    _controlSub = null;
+    _workspaceRetryAttempts = 0;
+    _controlRetryAttempts = 0;
+    _client = nextClient;
+    if (_started) {
+      _subscribeWorkspaces();
+      _subscribeControl();
+      unawaited(refresh(silent: true));
+    }
   }
 
   void _subscribeWorkspaces() {
@@ -254,22 +277,31 @@ class SessionsProvider extends ChangeNotifier {
         final nextRunning = (key == 'running' && value is bool)
             ? value
             : current.running;
+        final nextBlank = (key == 'title' || (key == 'running' && value == true))
+            ? false
+            : current.blank;
         final nextList = List<SessionSummary>.from(_sessions);
         nextList[idx] = current.copyWith(
           running: nextRunning,
+          blank: nextBlank,
           updatedAt: DateTime.now(),
           projections: nextProj,
         );
         nextList.sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
         _sessions = nextList;
         notifyListeners();
+        if (key == 'running' && value == false) {
+          _scheduleRefresh(delay: const Duration(milliseconds: 300));
+        }
     }
   }
 
-  void _scheduleRefresh() {
+  void _scheduleRefresh({
+    Duration delay = const Duration(milliseconds: 120),
+  }) {
     if (_disposed) return;
     _debounceTimer?.cancel();
-    _debounceTimer = Timer(const Duration(milliseconds: 120), () {
+    _debounceTimer = Timer(delay, () {
       _debounceTimer = null;
       if (!_disposed) {
         unawaited(refresh(silent: true));

@@ -6,7 +6,7 @@ import 'package:flutter/foundation.dart';
 class ChatProvider extends ChangeNotifier {
   static const List<int> _watchBackoffSeconds = [1, 2, 5];
 
-  final DshClient client;
+  DshClient _client;
   final String sessionId;
   final ChatTranscript _transcript = ChatTranscript();
 
@@ -32,9 +32,11 @@ class ChatProvider extends ChangeNotifier {
   List<SkillInfo> _skills = const [];
 
   ChatProvider({
-    required this.client,
+    required DshClient client,
     required this.sessionId,
-  });
+  }) : _client = client;
+
+  DshClient get client => _client;
 
   List<ChatItem> get items => _transcript.items;
   List<ApprovalRequest> get pendingApprovals =>
@@ -82,6 +84,36 @@ class ChatProvider extends ChangeNotifier {
     return _isWatching && _errorMessage == null;
   }
 
+  void applySharedMetadata({
+    ModelCatalog? catalog,
+    List<({String value, String name, String? description})>? permissionOptions,
+    String? defaultPermissionPreset,
+    List<SkillInfo>? skills,
+  }) {
+    if (_disposed) return;
+    var changed = false;
+    if (catalog != null && !identical(_modelCatalog, catalog)) {
+      _modelCatalog = catalog;
+      changed = true;
+    }
+    if (permissionOptions != null && permissionOptions.isNotEmpty) {
+      _permissionOptions = permissionOptions;
+      changed = true;
+    }
+    if (defaultPermissionPreset != null &&
+        _defaultPermissionPreset != defaultPermissionPreset) {
+      _defaultPermissionPreset = defaultPermissionPreset;
+      changed = true;
+    }
+    if (skills != null && skills.isNotEmpty) {
+      _skills = skills;
+      changed = true;
+    }
+    if (changed) {
+      notifyListeners();
+    }
+  }
+
   void start() {
     if (_watchSub != null || _disposed) return;
     _watchReconnectTimer?.cancel();
@@ -113,8 +145,36 @@ class ChatProvider extends ChangeNotifier {
         _scheduleWatchReconnect();
       },
     );
+  }
 
-    unawaited(loadMetadata());
+  /// 切走其他会话时暂停事件订阅与节流器，保留内存中的消息历史以实现切回 0ms 秒开。
+  void pauseWatch() {
+    if (_disposed) return;
+    _cancelStreamThrottle();
+    _watchReconnectTimer?.cancel();
+    _watchReconnectTimer = null;
+    unawaited(_watchSub?.cancel());
+    _watchSub = null;
+    _isWatching = false;
+  }
+
+  /// 切回已缓存会话时恢复实时事件流订阅（若尚未监听）。
+  void resumeWatch() {
+    if (_disposed) return;
+    if (_watchSub == null) {
+      start();
+    }
+  }
+
+  /// 同主机热重连时原位换绑客户端；仅活跃会话立即恢复 watch，其余保留缓存按需恢复。
+  void rebindClient(DshClient nextClient, {required bool active}) {
+    if (_disposed || identical(_client, nextClient)) return;
+    pauseWatch();
+    _client = nextClient;
+    _watchReconnectAttempts = 0;
+    if (active) {
+      start();
+    }
   }
 
   void _scheduleWatchReconnect() {
@@ -244,8 +304,6 @@ class ChatProvider extends ChangeNotifier {
     if (_disposed) return;
     if (!isConnected) {
       restart();
-    } else {
-      unawaited(loadMetadata());
     }
   }
 

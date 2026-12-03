@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:ui';
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
@@ -42,6 +43,11 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
 
   final Map<String, String> _draftsBySession = <String, String>{};
   static const String _blankDraftKey = '__blank__';
+  static const int _maxCachedSessions = 4;
+
+  final LinkedHashMap<String, ChatProvider> _sessionCache =
+      LinkedHashMap<String, ChatProvider>();
+  Timer? _deferredMetadataTimer;
 
   DshClient? _boundClient;
   String? _boundHostId;
@@ -55,12 +61,13 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   bool _scrollScheduled = false;
   int _lastItemCount = 0;
 
-  // 未建会话前的本地预选状态
+  // 全局共享元数据缓存（切主机时清理，延后闲时加载一次并分发给所有会话）
   ModelCatalog? _draftModelCatalog;
   ModelSelection? _draftSelectedModel;
   List<({String value, String name, String? description})> _draftPermOptions =
       const [];
   String? _draftPermPreset;
+  List<SkillInfo> _sharedSkills = const [];
 
   @override
   void initState() {
@@ -94,13 +101,16 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   }
 
   void _onClientChanged(DshClient? client, String? hostId, bool isLoggedIn) {
+    _deferredMetadataTimer?.cancel();
+    _deferredMetadataTimer = null;
+
+    final prevHostId = _boundHostId;
     _boundClient = client;
 
-    _sessionsProvider?.dispose();
-    _sessionsProvider = null;
-    _disposeChatProvider();
-
     if (client == null) {
+      _sessionsProvider?.dispose();
+      _sessionsProvider = null;
+      _disposeAllCachedChatProviders();
       if (!isLoggedIn) {
         _boundHostId = null;
         _activeSessionId = null;
@@ -110,68 +120,185 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       _draftSelectedModel = null;
       _draftPermOptions = const [];
       _draftPermPreset = null;
+      _sharedSkills = const [];
       return;
     }
 
-    if (hostId != null && _boundHostId != null && _boundHostId != hostId) {
+    // 同主机无损热重连：保留当前聊天记录与侧边栏列表，原位换绑客户端不闪白
+    if (hostId != null && prevHostId == hostId && _sessionsProvider != null) {
+      _sessionsProvider!.rebindClient(client);
+      for (final entry in _sessionCache.entries) {
+        entry.value.rebindClient(client, active: entry.key == _activeSessionId);
+      }
+      if (_activeSessionId != null && _chatProvider == null) {
+        _attachChatProvider(client, _activeSessionId!);
+      }
+      if (_draftModelCatalog == null || _draftPermOptions.isEmpty) {
+        _scheduleDeferredHostMetadata(client);
+      }
+      return;
+    }
+
+    _sessionsProvider?.dispose();
+    _sessionsProvider = null;
+    _disposeAllCachedChatProviders();
+
+    if (hostId != null && prevHostId != null && prevHostId != hostId) {
       _activeSessionId = null;
       _activeSessionTitle = null;
       _selectedWorkspaceId = null;
     }
+    _draftModelCatalog = null;
+    _draftSelectedModel = null;
+    _draftPermOptions = const [];
+    _draftPermPreset = null;
+    _sharedSkills = const [];
     _boundHostId = hostId;
 
     _sessionsProvider = SessionsProvider(client: client)..start();
-    unawaited(_loadDraftMetadata(client));
 
     if (_activeSessionId != null) {
       _attachChatProvider(client, _activeSessionId!);
     }
+
+    // 延后 600ms 闲时加载一次共享元数据，避免与首屏主会话流抢占加密隧道
+    _scheduleDeferredHostMetadata(client);
   }
 
-  Future<void> _loadDraftMetadata(DshClient client) async {
+  void _scheduleDeferredHostMetadata(DshClient client) {
+    _deferredMetadataTimer?.cancel();
+    _deferredMetadataTimer = Timer(const Duration(milliseconds: 600), () {
+      _deferredMetadataTimer = null;
+      if (mounted && identical(_boundClient, client)) {
+        unawaited(_loadSharedHostMetadata(client));
+      }
+    });
+  }
+
+  Future<void> _loadSharedHostMetadata(DshClient client) async {
+    final activeId = _activeSessionId;
+    ModelCatalog? catalog;
+    List<({String value, String name, String? description})>? permOptions;
+    String? defaultPermPreset;
+    List<SkillInfo>? skills;
+
     await Future.wait([
       () async {
         try {
-          final catalog = await client.listModels();
-          if (mounted && _boundClient == client) {
-            setState(() {
-              _draftModelCatalog = catalog;
-              _draftSelectedModel ??= catalog.defaultSelection;
-            });
-          }
+          catalog = await client.listModels();
         } catch (e) {
-          debugPrint('[ChatPage] draft listModels failed: $e');
+          debugPrint('[ChatPage] shared listModels failed: $e');
         }
       }(),
       () async {
         try {
           final perms = await client.permissionPresets();
-          if (mounted && _boundClient == client) {
-            setState(() {
-              _draftPermOptions = perms.options;
-              _draftPermPreset ??= perms.defaultPreset;
-            });
-          }
+          permOptions = perms.options;
+          defaultPermPreset = perms.defaultPreset;
         } catch (e) {
-          debugPrint('[ChatPage] draft permissionPresets failed: $e');
+          debugPrint('[ChatPage] shared permissionPresets failed: $e');
         }
       }(),
+      if (activeId != null)
+        () async {
+          try {
+            skills = await client.listSkills(activeId);
+          } catch (e) {
+            debugPrint('[ChatPage] shared listSkills failed: $e');
+          }
+        }(),
     ]);
+
+    if (!mounted || !identical(_boundClient, client)) return;
+
+    var updated = false;
+    final nextCatalog = catalog;
+    if (nextCatalog != null) {
+      _draftModelCatalog = nextCatalog;
+      _draftSelectedModel ??= nextCatalog.defaultSelection;
+      updated = true;
+    }
+    final nextPermOptions = permOptions;
+    if (nextPermOptions != null) {
+      _draftPermOptions = nextPermOptions;
+      _draftPermPreset ??= defaultPermPreset;
+      updated = true;
+    }
+    final nextSkills = skills;
+    if (nextSkills != null) {
+      _sharedSkills = nextSkills;
+      updated = true;
+    }
+
+    if (updated) {
+      for (final provider in _sessionCache.values) {
+        provider.applySharedMetadata(
+          catalog: _draftModelCatalog,
+          permissionOptions: _draftPermOptions,
+          defaultPermissionPreset: _draftPermPreset,
+          skills: _sharedSkills,
+        );
+      }
+      setState(() {});
+    }
   }
 
   void _attachChatProvider(DshClient client, String sessionId) {
-    _disposeChatProvider();
-    final provider = ChatProvider(client: client, sessionId: sessionId);
+    final current = _chatProvider;
+    if (current != null && current.sessionId == sessionId) {
+      _sessionCache.remove(sessionId);
+      _sessionCache[sessionId] = current;
+      current.resumeWatch();
+      return;
+    }
+
+    _detachActiveChatProvider();
+
+    final cached = _sessionCache.remove(sessionId);
+    final provider =
+        cached ?? ChatProvider(client: client, sessionId: sessionId);
+    _sessionCache[sessionId] = provider;
+    provider.applySharedMetadata(
+      catalog: _draftModelCatalog,
+      permissionOptions: _draftPermOptions,
+      defaultPermissionPreset: _draftPermPreset,
+      skills: _sharedSkills,
+    );
     provider.addListener(_onChatUpdate);
-    provider.start();
+    provider.resumeWatch();
     _chatProvider = provider;
+    _lastItemCount = provider.items.length;
+    _evictLruSessionsIfNeeded();
   }
 
-  void _disposeChatProvider() {
+  void _detachActiveChatProvider() {
     _chatProvider?.removeListener(_onChatUpdate);
-    _chatProvider?.dispose();
+    _chatProvider?.pauseWatch();
     _chatProvider = null;
     _lastItemCount = 0;
+  }
+
+  void _disposeAllCachedChatProviders() {
+    _detachActiveChatProvider();
+    for (final provider in _sessionCache.values) {
+      provider.dispose();
+    }
+    _sessionCache.clear();
+  }
+
+  void _evictLruSessionsIfNeeded() {
+    while (_sessionCache.length > _maxCachedSessions) {
+      String? victimKey;
+      for (final key in _sessionCache.keys) {
+        if (key != _activeSessionId) {
+          victimKey = key;
+          break;
+        }
+      }
+      if (victimKey == null) break;
+      final victim = _sessionCache.remove(victimKey);
+      victim?.dispose();
+    }
   }
 
   void _onChatUpdate() {
@@ -206,7 +333,9 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    _disposeChatProvider();
+    _deferredMetadataTimer?.cancel();
+    _deferredMetadataTimer = null;
+    _disposeAllCachedChatProviders();
     _sessionsProvider?.dispose();
     _inputController.dispose();
     _scrollController.dispose();
@@ -256,7 +385,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       }
       _activeSessionId = null;
       _activeSessionTitle = null;
-      _disposeChatProvider();
+      _detachActiveChatProvider();
     });
     _restoreDraftFor(null);
   }
@@ -292,7 +421,14 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       if (!mounted) return null;
 
       final newProvider =
-          ChatProvider(client: client, sessionId: created.sessionId);
+          ChatProvider(client: client, sessionId: created.sessionId)
+            ..applySharedMetadata(
+              catalog: _draftModelCatalog,
+              permissionOptions: _draftPermOptions,
+              defaultPermissionPreset: _draftPermPreset,
+              skills: _sharedSkills,
+            );
+      _sessionCache[created.sessionId] = newProvider;
       newProvider.addListener(_onChatUpdate);
       newProvider.start();
 
@@ -325,6 +461,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         _activeSessionTitle = resolvedTitle;
         _chatProvider = newProvider;
       });
+      _evictLruSessionsIfNeeded();
       return newProvider;
     } catch (e) {
       if (mounted) {
@@ -437,11 +574,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         catalog: chatProvider?.modelCatalog ?? _draftModelCatalog,
         currentSelection: chatProvider?.selectedModel ?? _draftSelectedModel,
         onRefresh: () async {
-          if (chatProvider != null) {
-            await chatProvider.loadMetadata();
-            return chatProvider.modelCatalog;
-          }
-          await _loadDraftMetadata(client);
+          await _loadSharedHostMetadata(client);
           return _draftModelCatalog;
         },
         onSelect: ({
