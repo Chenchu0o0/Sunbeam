@@ -8,7 +8,7 @@ import 'package:flutter/foundation.dart';
 class SessionsProvider extends ChangeNotifier {
   static const List<int> _reconnectBackoffSeconds = [1, 2, 5];
 
-  DshClient _client;
+  DshClient client;
 
   List<SessionSummary> _sessions = const [];
   List<Workspace> _workspaces = const [];
@@ -29,9 +29,7 @@ class SessionsProvider extends ChangeNotifier {
   bool _started = false;
   bool _disposed = false;
 
-  SessionsProvider({required DshClient client}) : _client = client;
-
-  DshClient get client => _client;
+  SessionsProvider({required this.client});
 
   List<Workspace> get workspaces => _workspaces;
   Set<String> get archivedSessionIds => _archivedSessionIds;
@@ -86,7 +84,7 @@ class SessionsProvider extends ChangeNotifier {
 
   /// 同主机重连后原位换绑客户端，保留现有侧边栏列表不闪白，仅重订阅实时推送并静默对齐。
   void rebindClient(DshClient nextClient) {
-    if (_disposed || identical(_client, nextClient)) return;
+    if (_disposed || identical(client, nextClient)) return;
     _workspaceReconnectTimer?.cancel();
     _workspaceReconnectTimer = null;
     _controlReconnectTimer?.cancel();
@@ -97,7 +95,7 @@ class SessionsProvider extends ChangeNotifier {
     _controlSub = null;
     _workspaceRetryAttempts = 0;
     _controlRetryAttempts = 0;
-    _client = nextClient;
+    client = nextClient;
     if (_started) {
       _subscribeWorkspaces();
       _subscribeControl();

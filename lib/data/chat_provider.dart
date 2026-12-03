@@ -6,7 +6,7 @@ import 'package:flutter/foundation.dart';
 class ChatProvider extends ChangeNotifier {
   static const List<int> _watchBackoffSeconds = [1, 2, 5];
 
-  DshClient _client;
+  DshClient client;
   final String sessionId;
   final ChatTranscript _transcript = ChatTranscript();
 
@@ -32,11 +32,9 @@ class ChatProvider extends ChangeNotifier {
   List<SkillInfo> _skills = const [];
 
   ChatProvider({
-    required DshClient client,
+    required this.client,
     required this.sessionId,
-  }) : _client = client;
-
-  DshClient get client => _client;
+  });
 
   List<ChatItem> get items => _transcript.items;
   List<ApprovalRequest> get pendingApprovals =>
@@ -168,9 +166,9 @@ class ChatProvider extends ChangeNotifier {
 
   /// 同主机热重连时原位换绑客户端；仅活跃会话立即恢复 watch，其余保留缓存按需恢复。
   void rebindClient(DshClient nextClient, {required bool active}) {
-    if (_disposed || identical(_client, nextClient)) return;
+    if (_disposed || identical(client, nextClient)) return;
     pauseWatch();
-    _client = nextClient;
+    client = nextClient;
     _watchReconnectAttempts = 0;
     if (active) {
       start();
