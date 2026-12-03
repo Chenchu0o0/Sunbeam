@@ -3,8 +3,11 @@ import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/foundation.dart';
 
 /// SessionsProvider — 多端实时工作区与会话同步管理器
-/// 订阅桌面端 workspace/follow 与 session/control 推送，实时同步工作区结构、置顶、归档、标题与运行状态。
+/// 订阅桌面端 workspace/follow 与 session/control 推送，支持断流自动重订阅、
+/// 0ms 原地投影更新以及防抖快速同步。
 class SessionsProvider extends ChangeNotifier {
+  static const List<int> _reconnectBackoffSeconds = [1, 2, 5];
+
   final DshClient client;
 
   List<SessionSummary> _sessions = const [];
@@ -17,6 +20,12 @@ class SessionsProvider extends ChangeNotifier {
   StreamSubscription<WorkspaceUpdate>? _workspaceSub;
   StreamSubscription<SessionControlUpdate>? _controlSub;
   Timer? _debounceTimer;
+  Timer? _workspaceReconnectTimer;
+  Timer? _controlReconnectTimer;
+  int _workspaceRetryAttempts = 0;
+  int _controlRetryAttempts = 0;
+  DateTime? _lastRefreshAt;
+
   bool _started = false;
   bool _disposed = false;
 
@@ -66,23 +75,81 @@ class SessionsProvider extends ChangeNotifier {
   }
 
   void start() {
-    if (_started) return;
+    if (_started || _disposed) return;
     _started = true;
     unawaited(refresh());
+    _subscribeWorkspaces();
+    _subscribeControl();
+  }
+
+  void _subscribeWorkspaces() {
+    if (_disposed || _workspaceSub != null) return;
+    _workspaceReconnectTimer?.cancel();
+    _workspaceReconnectTimer = null;
 
     _workspaceSub = client.watchWorkspaces().listen(
-      _handleWorkspaceUpdate,
+      (update) {
+        _workspaceRetryAttempts = 0;
+        _handleWorkspaceUpdate(update);
+      },
       onError: (Object error) {
         debugPrint('[SessionsProvider] watchWorkspaces error: $error');
+        _onWorkspaceStreamEnded();
       },
+      onDone: _onWorkspaceStreamEnded,
     );
+  }
+
+  void _onWorkspaceStreamEnded() {
+    _workspaceSub = null;
+    if (_disposed) return;
+    final delay = Duration(
+      seconds: _reconnectBackoffSeconds[
+          _workspaceRetryAttempts.clamp(0, _reconnectBackoffSeconds.length - 1)],
+    );
+    _workspaceRetryAttempts++;
+    _workspaceReconnectTimer?.cancel();
+    _workspaceReconnectTimer = Timer(delay, () {
+      _workspaceReconnectTimer = null;
+      if (_disposed) return;
+      _subscribeWorkspaces();
+      _scheduleRefresh();
+    });
+  }
+
+  void _subscribeControl() {
+    if (_disposed || _controlSub != null) return;
+    _controlReconnectTimer?.cancel();
+    _controlReconnectTimer = null;
 
     _controlSub = client.watchSessionControl().listen(
-      _handleControlUpdate,
+      (update) {
+        _controlRetryAttempts = 0;
+        _handleControlUpdate(update);
+      },
       onError: (Object error) {
         debugPrint('[SessionsProvider] watchSessionControl error: $error');
+        _onControlStreamEnded();
       },
+      onDone: _onControlStreamEnded,
     );
+  }
+
+  void _onControlStreamEnded() {
+    _controlSub = null;
+    if (_disposed) return;
+    final delay = Duration(
+      seconds: _reconnectBackoffSeconds[
+          _controlRetryAttempts.clamp(0, _reconnectBackoffSeconds.length - 1)],
+    );
+    _controlRetryAttempts++;
+    _controlReconnectTimer?.cancel();
+    _controlReconnectTimer = Timer(delay, () {
+      _controlReconnectTimer = null;
+      if (_disposed) return;
+      _subscribeControl();
+      _scheduleRefresh();
+    });
   }
 
   void _handleWorkspaceUpdate(WorkspaceUpdate update) {
@@ -160,22 +227,65 @@ class SessionsProvider extends ChangeNotifier {
         if (needFullRefresh) {
           _scheduleRefresh();
         }
-      case SessionControlProjection(:final sessionId, :final key):
-        final known = _sessions.any((s) => s.sessionId == sessionId);
-        if (!known || key == 'title' || key == 'running') {
+      case SessionControlProjection(
+          :final sessionId,
+          :final key,
+          :final value,
+          :final seq,
+        ):
+        final idx = _sessions.indexWhere((s) => s.sessionId == sessionId);
+        if (idx < 0) {
           _scheduleRefresh();
+          return;
         }
+
+        // 原地直接更新 title / running 等投影字段，0ms 即时反馈到侧边栏，避免反复全量拉取
+        final current = _sessions[idx];
+        final nextValues = Map<String, Object?>.of(current.projections.values);
+        if (value == null) {
+          nextValues.remove(key);
+        } else {
+          nextValues[key] = value;
+        }
+        final nextProj = SessionProjections(
+          seq >= 0 ? seq : current.projections.asOfSeq,
+          nextValues,
+        );
+        final nextRunning = (key == 'running' && value is bool)
+            ? value
+            : current.running;
+        final nextList = List<SessionSummary>.from(_sessions);
+        nextList[idx] = current.copyWith(
+          running: nextRunning,
+          updatedAt: DateTime.now(),
+          projections: nextProj,
+        );
+        nextList.sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
+        _sessions = nextList;
+        notifyListeners();
     }
   }
 
   void _scheduleRefresh() {
     if (_disposed) return;
     _debounceTimer?.cancel();
-    _debounceTimer = Timer(const Duration(milliseconds: 300), () {
+    _debounceTimer = Timer(const Duration(milliseconds: 120), () {
+      _debounceTimer = null;
       if (!_disposed) {
         unawaited(refresh(silent: true));
       }
     });
+  }
+
+  Future<void> refreshIfStale({
+    Duration minInterval = const Duration(seconds: 2),
+  }) async {
+    if (_disposed || _isLoading) return;
+    final last = _lastRefreshAt;
+    if (last != null && DateTime.now().difference(last) < minInterval) {
+      return;
+    }
+    await refresh(silent: true);
   }
 
   Future<void> refresh({bool silent = false}) async {
@@ -192,6 +302,7 @@ class SessionsProvider extends ChangeNotifier {
       final filtered = list.where((s) => !s.isSubagent).toList(growable: false)
         ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
       _sessions = filtered;
+      _lastRefreshAt = DateTime.now();
       _error = null;
     } catch (e) {
       if (_disposed) return;
@@ -242,8 +353,15 @@ class SessionsProvider extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     _debounceTimer?.cancel();
-    _workspaceSub?.cancel();
-    _controlSub?.cancel();
+    _debounceTimer = null;
+    _workspaceReconnectTimer?.cancel();
+    _workspaceReconnectTimer = null;
+    _controlReconnectTimer?.cancel();
+    _controlReconnectTimer = null;
+    unawaited(_workspaceSub?.cancel());
+    _workspaceSub = null;
+    unawaited(_controlSub?.cancel());
+    _controlSub = null;
     super.dispose();
   }
 }

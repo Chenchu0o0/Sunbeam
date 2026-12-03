@@ -29,6 +29,9 @@ class AccountService extends ChangeNotifier {
   bool _isAutoConnecting = false;
   bool _manualDisconnect = false;
   bool _appInForeground = true;
+  bool _networkChangedInBackground = false;
+  bool _isProbingHealth = false;
+  DateTime? _backgroundedAt;
   int _connectGeneration = 0;
   int _reconnectAttempts = 0;
   Timer? _reconnectTimer;
@@ -64,6 +67,8 @@ class AccountService extends ChangeNotifier {
 
   RemoteConnectionState? get connectionState => _connectionState;
   bool get isAutoConnecting => _isAutoConnecting;
+  bool get hasPendingDesiredHost =>
+      _lastDesiredHost != null && !_manualDisconnect;
   String get serverUrl => account.serverUrl.toString();
   String? get preferredHostId => _preferredHostId;
 
@@ -181,14 +186,18 @@ class AccountService extends ChangeNotifier {
     _lastNetworkSignature = sig;
 
     if (sig.isEmpty) return; // 当前完全无网络，等有网络接口时再重连
-    if (_lastDesiredHost == null || _manualDisconnect || !_appInForeground) {
+    if (_lastDesiredHost == null || _manualDisconnect) {
+      return;
+    }
+    if (!_appInForeground) {
+      _networkChangedInBackground = true;
       return;
     }
 
     _reconnectAttempts = 0;
     _scheduleReconnect(
       forceReset: true,
-      delay: const Duration(milliseconds: 700),
+      delay: const Duration(milliseconds: 500),
     );
   }
 
@@ -197,16 +206,64 @@ class AccountService extends ChangeNotifier {
     _appInForeground = foreground;
 
     if (!foreground) {
+      _backgroundedAt = DateTime.now();
       _reconnectTimer?.cancel();
       _reconnectTimer = null;
       return;
     }
 
-    if (!_manualDisconnect &&
-        _lastDesiredHost != null &&
-        !(_connectionState?.isConnected ?? false)) {
+    final awayDuration = _backgroundedAt != null
+        ? DateTime.now().difference(_backgroundedAt!)
+        : null;
+    _backgroundedAt = null;
+    final changedInBackground = _networkChangedInBackground;
+    _networkChangedInBackground = false;
+
+    if (_manualDisconnect || _lastDesiredHost == null) {
+      return;
+    }
+
+    if (changedInBackground || !(_connectionState?.isConnected ?? false)) {
       _reconnectAttempts = 0;
-      _scheduleReconnect(delay: const Duration(milliseconds: 200));
+      _scheduleReconnect(
+        forceReset: changedInBackground,
+        delay: const Duration(milliseconds: 150),
+      );
+      return;
+    }
+
+    // iOS 切后台超过 10 秒后，底层 Socket 可能被挂起成“假在线”，回前台主动快速探活
+    if (_activeClient != null &&
+        (awayDuration == null || awayDuration.inSeconds >= 10)) {
+      unawaited(_probeActiveConnectionHealth());
+    }
+  }
+
+  Future<void> _probeActiveConnectionHealth() async {
+    final client = _activeClient;
+    if (client == null ||
+        _isProbingHealth ||
+        _manualDisconnect ||
+        !_appInForeground) {
+      return;
+    }
+    _isProbingHealth = true;
+    try {
+      await client.listSessions().timeout(const Duration(seconds: 3));
+    } catch (e) {
+      debugPrint('[AccountService] foreground health probe failed: $e');
+      if (identical(_activeClient, client) &&
+          !_manualDisconnect &&
+          _appInForeground &&
+          _lastDesiredHost != null) {
+        _reconnectAttempts = 0;
+        _scheduleReconnect(
+          forceReset: true,
+          delay: const Duration(milliseconds: 100),
+        );
+      }
+    } finally {
+      _isProbingHealth = false;
     }
   }
 
@@ -282,6 +339,7 @@ class AccountService extends ChangeNotifier {
       deviceName: 'Dsh Sunlit',
       platform: 'dsh-sunlit-ios',
       clientVersion: '0.1.0',
+      directTimeout: const Duration(seconds: 5),
     );
     _account = nextAccount;
     if (previous != null) {

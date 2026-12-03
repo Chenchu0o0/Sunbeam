@@ -63,7 +63,9 @@ class _DshSunlitAppState extends State<DshSunlitApp>
     final account = AccountService.instance;
     if (state == AppLifecycleState.resumed) {
       account.setForeground(true);
-      if (account.isLoggedIn && account.activeClient == null) {
+      if (account.isLoggedIn &&
+          account.activeClient == null &&
+          !account.hasPendingDesiredHost) {
         unawaited(account.tryAutoReconnect());
       }
     } else if (state == AppLifecycleState.paused ||

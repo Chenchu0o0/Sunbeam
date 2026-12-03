@@ -57,9 +57,7 @@ class ChatComposerBar extends StatefulWidget {
   final VoidCallback onOpenModelPicker;
   final VoidCallback onOpenPermissionPicker;
   final VoidCallback onSendQueue;
-  final VoidCallback onSendSteer;
   final void Function(String command)? onExecuteCommand;
-  final void Function(String itemId)? onSteerQueued;
   final void Function(String itemId)? onRemoveQueued;
   final VoidCallback? onCancel;
 
@@ -79,9 +77,7 @@ class ChatComposerBar extends StatefulWidget {
     required this.onOpenModelPicker,
     required this.onOpenPermissionPicker,
     required this.onSendQueue,
-    required this.onSendSteer,
     this.onExecuteCommand,
-    this.onSteerQueued,
     this.onRemoveQueued,
     required this.onCancel,
   });
@@ -162,9 +158,6 @@ class _ChatComposerBarState extends State<ChatComposerBar> {
     final p = context.dsh;
     final themeCtrl = context.watch<ThemeController>();
     final canSend = widget.isConnected && !widget.isSending;
-    final effort = widget.selectedModel?.reasoningEffort;
-    final isDeepThinking =
-        effort != null && effort.isNotEmpty && effort != 'off';
     final modelText = widget.selectedModel?.model ?? '选择模型';
     final glowActive = _hasFocus || widget.isRunning;
 
@@ -189,7 +182,7 @@ class _ChatComposerBarState extends State<ChatComposerBar> {
               return _buildSlashSuggestions(p, matches);
             },
           ),
-          // 顶部工作区 & 模式行
+          // 顶部工作区行
           Padding(
             padding: const EdgeInsets.fromLTRB(4, 0, 4, 8),
             child: Row(
@@ -212,7 +205,7 @@ class _ChatComposerBarState extends State<ChatComposerBar> {
                         ),
                         const SizedBox(width: 5),
                         ConstrainedBox(
-                          constraints: const BoxConstraints(maxWidth: 150),
+                          constraints: const BoxConstraints(maxWidth: 180),
                           child: Text(
                             widget.workspaceLabel,
                             style: TextStyle(
@@ -234,25 +227,6 @@ class _ChatComposerBarState extends State<ChatComposerBar> {
                       ],
                     ),
                   ),
-                ),
-                const SizedBox(width: 10),
-                Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(
-                      Icons.lightbulb_outline_rounded,
-                      size: 14,
-                      color: p.textSecondary,
-                    ),
-                    const SizedBox(width: 4),
-                    Text(
-                      '创造模式',
-                      style: TextStyle(
-                        color: p.textSecondary,
-                        fontSize: 12.5,
-                      ),
-                    ),
-                  ],
                 ),
               ],
             ),
@@ -303,7 +277,7 @@ class _ChatComposerBarState extends State<ChatComposerBar> {
                       focusedBorder: InputBorder.none,
                       disabledBorder: InputBorder.none,
                       hintText: widget.isRunning
-                          ? '输入内容以排队，或点插话立即执行…'
+                          ? '输入内容将排队等待发送…'
                           : (canSend
                               ? '描述你想要构建的内容，/ 调用指令，@ 文件或对话'
                               : '请先在设置中连接桌面端主机…'),
@@ -378,59 +352,6 @@ class _ChatComposerBarState extends State<ChatComposerBar> {
                                   ),
                                 ),
                               ),
-                              const SizedBox(width: 4),
-                              InkWell(
-                                borderRadius: BorderRadius.circular(14),
-                                onTap: () {
-                                  DshHaptics.selection();
-                                  widget.onOpenModelPicker();
-                                },
-                                child: Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 8,
-                                    vertical: 4,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: isDeepThinking
-                                        ? p.deepOrangeSoft
-                                        : p.bgElevated,
-                                    borderRadius: BorderRadius.circular(14),
-                                    border: Border.all(
-                                      color: isDeepThinking
-                                          ? DshColors.deepOrangeBorder
-                                          : p.border,
-                                    ),
-                                  ),
-                                  child: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Container(
-                                        width: 6,
-                                        height: 6,
-                                        decoration: BoxDecoration(
-                                          color: isDeepThinking
-                                              ? DshColors.deepOrange
-                                              : p.textTertiary,
-                                          shape: BoxShape.circle,
-                                        ),
-                                      ),
-                                      const SizedBox(width: 4),
-                                      Text(
-                                        isDeepThinking
-                                            ? '深度·$effort'
-                                            : '深度模式',
-                                        style: TextStyle(
-                                          color: isDeepThinking
-                                              ? DshColors.deepOrange
-                                              : p.textSecondary,
-                                          fontSize: 11.5,
-                                          fontWeight: FontWeight.w500,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ),
                             ],
                           ),
                         ),
@@ -451,7 +372,7 @@ class _ChatComposerBarState extends State<ChatComposerBar> {
                             mainAxisSize: MainAxisSize.min,
                             children: [
                               ConstrainedBox(
-                                constraints: const BoxConstraints(maxWidth: 96),
+                                constraints: const BoxConstraints(maxWidth: 112),
                                 child: Text(
                                   modelText,
                                   style: TextStyle(
@@ -471,13 +392,7 @@ class _ChatComposerBarState extends State<ChatComposerBar> {
                         ),
                       ),
                       if (widget.isRunning) ...[
-                        const SizedBox(width: 4),
-                        _SteerButton(
-                          canSend: canSend,
-                          controller: widget.controller,
-                          onTap: widget.onSendSteer,
-                        ),
-                        const SizedBox(width: 4),
+                        const SizedBox(width: 6),
                         IconButton.filled(
                           onPressed: () {
                             DshHaptics.medium();
@@ -574,20 +489,6 @@ class _ChatComposerBarState extends State<ChatComposerBar> {
                       overflow: TextOverflow.ellipsis,
                     ),
                   ),
-                  if (widget.onSteerQueued != null)
-                    TextButton(
-                      onPressed: () {
-                        DshHaptics.light();
-                        widget.onSteerQueued!(item.id);
-                      },
-                      style: TextButton.styleFrom(
-                        foregroundColor: DshColors.deepOrange,
-                        padding: const EdgeInsets.symmetric(horizontal: 6),
-                        minimumSize: const Size(0, 24),
-                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                      ),
-                      child: const Text('插队', style: TextStyle(fontSize: 11.5)),
-                    ),
                   if (widget.onRemoveQueued != null)
                     TextButton(
                       onPressed: () {
@@ -707,67 +608,6 @@ class _ChatComposerBarState extends State<ChatComposerBar> {
           ],
         ],
       ),
-    );
-  }
-}
-
-class _SteerButton extends StatelessWidget {
-  final bool canSend;
-  final TextEditingController controller;
-  final VoidCallback onTap;
-
-  const _SteerButton({
-    required this.canSend,
-    required this.controller,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final p = context.dsh;
-
-    return ValueListenableBuilder<TextEditingValue>(
-      valueListenable: controller,
-      builder: (_, value, _) {
-        final active = canSend && value.text.trim().isNotEmpty;
-        return Tooltip(
-          message: '立即插话',
-          child: InkWell(
-            borderRadius: BorderRadius.circular(16),
-            onTap: active ? onTap : null,
-            child: Container(
-              height: 34,
-              padding: const EdgeInsets.symmetric(horizontal: 9),
-              decoration: BoxDecoration(
-                color: active ? p.deepOrangeSoft : p.bgElevated,
-                borderRadius: BorderRadius.circular(16),
-                border: Border.all(
-                  color: active ? DshColors.deepOrangeBorder : p.border,
-                ),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(
-                    Icons.bolt_rounded,
-                    size: 14,
-                    color: active ? DshColors.deepOrange : p.textTertiary,
-                  ),
-                  const SizedBox(width: 2),
-                  Text(
-                    '插话',
-                    style: TextStyle(
-                      color: active ? DshColors.deepOrange : p.textTertiary,
-                      fontSize: 11,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        );
-      },
     );
   }
 }

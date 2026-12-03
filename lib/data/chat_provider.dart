@@ -4,12 +4,16 @@ import 'package:flutter/foundation.dart';
 
 /// ChatProvider — 通过 DshClient.watch(sessionId) 与 ChatTranscript 驱动单个会话的实时 UI 更新
 class ChatProvider extends ChangeNotifier {
+  static const List<int> _watchBackoffSeconds = [1, 2, 5];
+
   final DshClient client;
   final String sessionId;
   final ChatTranscript _transcript = ChatTranscript();
 
   StreamSubscription<DshEvent>? _watchSub;
   Timer? _streamThrottleTimer;
+  Timer? _watchReconnectTimer;
+  int _watchReconnectAttempts = 0;
   bool _streamDirty = false;
   bool _disposed = false;
 
@@ -80,28 +84,53 @@ class ChatProvider extends ChangeNotifier {
 
   void start() {
     if (_watchSub != null || _disposed) return;
+    _watchReconnectTimer?.cancel();
+    _watchReconnectTimer = null;
     _errorMessage = null;
     _isWatching = true;
     notifyListeners();
 
     _watchSub = client.watch(sessionId).listen(
-      _onEvent,
+      (event) {
+        _watchReconnectAttempts = 0;
+        _onEvent(event);
+      },
       onError: (Object error) {
         if (_disposed) return;
         _cancelStreamThrottle();
+        _watchSub = null;
         _isWatching = false;
         _errorMessage = error.toString();
         notifyListeners();
+        _scheduleWatchReconnect();
       },
       onDone: () {
         if (_disposed) return;
         _cancelStreamThrottle();
+        _watchSub = null;
         _isWatching = false;
         notifyListeners();
+        _scheduleWatchReconnect();
       },
     );
 
     unawaited(loadMetadata());
+  }
+
+  void _scheduleWatchReconnect() {
+    if (_disposed || _watchSub != null) return;
+    _watchReconnectTimer?.cancel();
+    final delay = Duration(
+      seconds: _watchBackoffSeconds[
+          _watchReconnectAttempts.clamp(0, _watchBackoffSeconds.length - 1)],
+    );
+    _watchReconnectAttempts++;
+    _watchReconnectTimer = Timer(delay, () {
+      _watchReconnectTimer = null;
+      if (!_disposed && _watchSub == null) {
+        start();
+      }
+    });
   }
 
   void _onEvent(DshEvent event) {
@@ -139,25 +168,31 @@ class ChatProvider extends ChangeNotifier {
     notifyListeners();
 
     try {
-      try {
-        _modelCatalog = await client.listModels();
-      } catch (e) {
-        debugPrint('[ChatProvider] listModels failed: $e');
-      }
-
-      try {
-        final catalog = await client.permissionPresets();
-        _permissionOptions = catalog.options;
-        _defaultPermissionPreset = catalog.defaultPreset;
-      } catch (e) {
-        debugPrint('[ChatProvider] permissionPresets failed: $e');
-      }
-
-      try {
-        _skills = await client.listSkills(sessionId);
-      } catch (e) {
-        debugPrint('[ChatProvider] listSkills failed: $e');
-      }
+      await Future.wait([
+        () async {
+          try {
+            _modelCatalog = await client.listModels();
+          } catch (e) {
+            debugPrint('[ChatProvider] listModels failed: $e');
+          }
+        }(),
+        () async {
+          try {
+            final catalog = await client.permissionPresets();
+            _permissionOptions = catalog.options;
+            _defaultPermissionPreset = catalog.defaultPreset;
+          } catch (e) {
+            debugPrint('[ChatProvider] permissionPresets failed: $e');
+          }
+        }(),
+        () async {
+          try {
+            _skills = await client.listSkills(sessionId);
+          } catch (e) {
+            debugPrint('[ChatProvider] listSkills failed: $e');
+          }
+        }(),
+      ]);
     } finally {
       if (!_disposed) {
         _isLoadingMetadata = false;
@@ -169,7 +204,10 @@ class ChatProvider extends ChangeNotifier {
   void restart() {
     if (_disposed) return;
     _cancelStreamThrottle();
-    _watchSub?.cancel();
+    _watchReconnectTimer?.cancel();
+    _watchReconnectTimer = null;
+    _watchReconnectAttempts = 0;
+    unawaited(_watchSub?.cancel());
     _watchSub = null;
     start();
   }
@@ -390,7 +428,9 @@ class ChatProvider extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     _cancelStreamThrottle();
-    _watchSub?.cancel();
+    _watchReconnectTimer?.cancel();
+    _watchReconnectTimer = null;
+    unawaited(_watchSub?.cancel());
     _watchSub = null;
     super.dispose();
   }

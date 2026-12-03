@@ -129,29 +129,34 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   }
 
   Future<void> _loadDraftMetadata(DshClient client) async {
-    try {
-      final catalog = await client.listModels();
-      if (mounted && _boundClient == client) {
-        setState(() {
-          _draftModelCatalog = catalog;
-          _draftSelectedModel ??= catalog.defaultSelection;
-        });
-      }
-    } catch (e) {
-      debugPrint('[ChatPage] draft listModels failed: $e');
-    }
-
-    try {
-      final perms = await client.permissionPresets();
-      if (mounted && _boundClient == client) {
-        setState(() {
-          _draftPermOptions = perms.options;
-          _draftPermPreset ??= perms.defaultPreset;
-        });
-      }
-    } catch (e) {
-      debugPrint('[ChatPage] draft permissionPresets failed: $e');
-    }
+    await Future.wait([
+      () async {
+        try {
+          final catalog = await client.listModels();
+          if (mounted && _boundClient == client) {
+            setState(() {
+              _draftModelCatalog = catalog;
+              _draftSelectedModel ??= catalog.defaultSelection;
+            });
+          }
+        } catch (e) {
+          debugPrint('[ChatPage] draft listModels failed: $e');
+        }
+      }(),
+      () async {
+        try {
+          final perms = await client.permissionPresets();
+          if (mounted && _boundClient == client) {
+            setState(() {
+              _draftPermOptions = perms.options;
+              _draftPermPreset ??= perms.defaultPreset;
+            });
+          }
+        } catch (e) {
+          debugPrint('[ChatPage] draft permissionPresets failed: $e');
+        }
+      }(),
+    ]);
   }
 
   void _attachChatProvider(DshClient client, String sessionId) {
@@ -194,7 +199,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     final resumed = state == AppLifecycleState.resumed;
     if (resumed) {
       _chatProvider?.onAppResumed();
-      _sessionsProvider?.refresh(silent: true);
+      unawaited(_sessionsProvider?.refreshIfStale());
     }
   }
 
@@ -637,6 +642,12 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         colors: themeCtrl.glowPreset.colors,
         child: Scaffold(
           backgroundColor: Colors.transparent,
+          onDrawerChanged: (isOpened) {
+            if (isOpened) {
+              _dismissKeyboard();
+              unawaited(_sessionsProvider?.refreshIfStale());
+            }
+          },
           drawer: SessionDrawer(
             sessionsProvider: _sessionsProvider,
             currentUser: account.currentUser,
@@ -896,7 +907,6 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         onOpenModelPicker: _openModelPicker,
         onOpenPermissionPicker: _openPermissionPicker,
         onSendQueue: () => unawaited(_sendMessage(mode: PromptMode.queue)),
-        onSendSteer: () => unawaited(_sendMessage(mode: PromptMode.steer)),
         onExecuteCommand: (cmd) => unawaited(_executeSlashCommand(cmd)),
         onCancel: null,
       );
@@ -937,9 +947,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         onOpenModelPicker: _openModelPicker,
         onOpenPermissionPicker: _openPermissionPicker,
         onSendQueue: () => unawaited(_sendMessage(mode: PromptMode.queue)),
-        onSendSteer: () => unawaited(_sendMessage(mode: PromptMode.steer)),
         onExecuteCommand: (cmd) => unawaited(_executeSlashCommand(cmd)),
-        onSteerQueued: (id) => unawaited(chatProvider.steerQueuedPrompt(id)),
         onRemoveQueued: (id) => unawaited(chatProvider.removeQueuedPrompt(id)),
         onCancel: chatProvider.cancelRun,
       ),
