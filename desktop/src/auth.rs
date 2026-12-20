@@ -60,20 +60,18 @@ pub fn build_pair_uri(
 ) -> String {
     let encoded_name = urlencoding::encode(host_name);
     let ips_joined = ips.join(",");
-    let encoded_ips = urlencoding::encode(&ips_joined);
-    let encoded_fp = urlencoding::encode(fingerprint);
     format!(
-        "sunbeam://pair?host={host_id}&name={encoded_name}&ips={encoded_ips}&port={port}&pin={pin}&fp={encoded_fp}"
+        "sunbeam://pair?host={host_id}&name={encoded_name}&ips={ips_joined}&port={port}&pin={pin}&fp={fingerprint}"
     )
 }
 
-/// 紧凑半块字符二维码（每行合并两行模块，宽高缩半，彻底避免窄 Windows Terminal 折行错位）
+/// 标准 ANSI 白底黑块双空格二维码（纯 ASCII 空格，在任何 Windows 黑框与中文字体下都笔直对齐、可秒扫）
 pub fn render_ascii_qr(data: &str) -> String {
     let Ok(code) = QrCode::new(data.as_bytes()) else {
         return "[QR generation failed]".to_string();
     };
     let w = code.width();
-    let quiet = 1usize;
+    let quiet = 2usize;
     let total = w + quiet * 2;
     let is_dark = |x: usize, y: usize| -> bool {
         if x < quiet || y < quiet || x >= w + quiet || y >= w + quiet {
@@ -84,22 +82,22 @@ pub fn render_ascii_qr(data: &str) -> String {
     };
 
     let mut out = String::new();
-    let mut y = 0usize;
-    while y < total {
+    for y in 0..total {
         out.push_str("  ");
+        let mut current_dark: Option<bool> = None;
         for x in 0..total {
-            let top = is_dark(x, y);
-            let bot = if y + 1 < total { is_dark(x, y + 1) } else { false };
-            let ch = match (top, bot) {
-                (true, true) => '█',
-                (true, false) => '▀',
-                (false, true) => '▄',
-                (false, false) => ' ',
-            };
-            out.push(ch);
+            let dark = is_dark(x, y);
+            if current_dark != Some(dark) {
+                if dark {
+                    out.push_str("\x1b[40m");
+                } else {
+                    out.push_str("\x1b[107m");
+                }
+                current_dark = Some(dark);
+            }
+            out.push_str("  ");
         }
-        out.push('\n');
-        y += 2;
+        out.push_str("\x1b[0m\n");
     }
     out
 }
@@ -153,8 +151,14 @@ mod tests {
             "AA:BB:CC",
         );
         assert!(uri.starts_with("sunbeam://pair?"));
+        assert!(uri.contains("ips=192.168.1.10,100.80.1.2"));
+        assert!(uri.contains("fp=AA:BB:CC"));
+        assert!(!uri.contains("%3A"));
         let ascii = render_ascii_qr(&uri);
-        assert!(ascii.contains('▀') || ascii.contains('▄') || ascii.contains('█'));
+        assert!(ascii.contains("\x1b[107m"));
+        assert!(ascii.contains("\x1b[40m"));
+        assert!(ascii.contains("\x1b[0m"));
+        assert!(!ascii.contains('█') && !ascii.contains('▀') && !ascii.contains('▄'));
         let svg = render_svg_qr(&uri);
         assert!(svg.starts_with("<svg"));
     }

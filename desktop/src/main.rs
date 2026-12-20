@@ -60,12 +60,37 @@ fn enable_dpi_awareness() {
 #[cfg(not(windows))]
 fn enable_dpi_awareness() {}
 
+#[cfg(windows)]
+fn enable_console_vt() -> bool {
+    use windows::Win32::System::Console::{
+        GetConsoleMode, GetStdHandle, SetConsoleMode, CONSOLE_MODE,
+        ENABLE_VIRTUAL_TERMINAL_PROCESSING, STD_OUTPUT_HANDLE,
+    };
+    unsafe {
+        let Ok(handle) = GetStdHandle(STD_OUTPUT_HANDLE) else {
+            return false;
+        };
+        let mut mode = CONSOLE_MODE::default();
+        if GetConsoleMode(handle, &mut mode).is_err() {
+            return false;
+        }
+        SetConsoleMode(handle, mode | ENABLE_VIRTUAL_TERMINAL_PROCESSING).is_ok()
+    }
+}
+
+#[cfg(not(windows))]
+fn enable_console_vt() -> bool {
+    true
+}
+
 #[tokio::main]
 async fn main() {
     enable_dpi_awareness();
+    let vt_ok = enable_console_vt();
     #[allow(deprecated)]
     let _ = rustls::crypto::ring::default_provider().install_default();
     tracing_subscriber::fmt()
+        .with_ansi(vt_ok)
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
                 .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
