@@ -68,84 +68,79 @@ def _lerp(a: float, b: float, t: float) -> float:
 
 
 def _generate_sunbeam_icon_1024(out_path: Path) -> None:
-    """生成 1024x1024 深空底 + 琥珀金几何聚焦晴束（Sunbeam）图标。"""
+    """生成 1024x1024 白底纯黑「几何晴束（Sunbeam）」图标（图标 A，2x2 超采样抗锯齿）。"""
     size = 1024
-    bg_top = (14, 17, 24)
-    bg_bot = (24, 30, 44)
-    accent_a = (251, 191, 36)  # 晴金 #FBBF24
-    accent_b = (249, 115, 22)  # 琥珀 #F97316
-    core_white = (255, 251, 235)
+    sub = 2
+    grid = size * sub
 
-    cx = size * 0.5
-    cy = size * 0.5
-    ray_origin_x = size * 0.24
-    ray_origin_y = size * 0.24
-    screen_cx = size * 0.62
-    screen_cy = size * 0.62
+    ink = (13, 13, 15)  # #0D0D0F 纯黑主体
+    white = (255, 255, 255)
+    beam_end_gray = (136, 136, 142)
 
+    origin_x = grid * 0.24
+    origin_y = grid * 0.24
+    origin_r = grid * 0.080
+
+    # 右下圆角窗口框（SDF 空心描边）
+    box_cx = grid * 0.595
+    box_cy = grid * 0.585
+    box_hw = grid * 0.205
+    box_hh = grid * 0.175
+    box_rad = grid * 0.075
+    stroke_half = grid * 0.033
+
+    # 光束三角形顶点（从左上原点切入右下窗口内部）
+    beam_len = grid * 0.55
+
+    # 为提升生成速度：直接对 1024x1024 采样 2x2 子像素并写出 RGB
     rows: list[bytes] = []
+    inv_2 = 1.0 / sub
     for y in range(size):
-        vy = y / (size - 1)
-        br = _lerp(bg_top[0], bg_bot[0], vy)
-        bg = _lerp(bg_top[1], bg_bot[1], vy)
-        bb = _lerp(bg_top[2], bg_bot[2], vy)
         row = bytearray(size * 3)
         for x in range(size):
-            r, g, b = br, bg, bb
+            acc_r = 0.0
+            acc_g = 0.0
+            acc_b = 0.0
+            for sy in range(sub):
+                py = (y + (sy + 0.5) * inv_2) * sub
+                for sx in range(sub):
+                    px = (x + (sx + 0.5) * inv_2) * sub
+                    r, g, b = white
 
-            # 柔和光晕背景
-            dx_c = x - cx
-            dy_c = y - cy
-            d_c = math.hypot(dx_c, dy_c) / size
-            glow = max(0.0, 1.0 - d_c * 2.1) ** 2.6 * 0.28
-            if glow > 0:
-                r = _lerp(r, accent_b[0], glow)
-                g = _lerp(g, accent_b[1], glow)
-                b = _lerp(b, accent_b[2], glow)
+                    # 1. 圆角窗口线框
+                    dx_b = abs(px - box_cx) - (box_hw - box_rad)
+                    dy_b = abs(py - box_cy) - (box_hh - box_rad)
+                    qx = max(dx_b, 0.0)
+                    qy = max(dy_b, 0.0)
+                    sdf_box = math.hypot(qx, qy) + min(max(dx_b, dy_b), 0.0) - box_rad
+                    if abs(sdf_box) <= stroke_half:
+                        r, g, b = ink
 
-            # 右下目标视窗圆角方框轮廓（表达“直达桌面窗口”）
-            sx = abs(x - screen_cx) - size * 0.19
-            sy = abs(y - screen_cy) - size * 0.15
-            rad = size * 0.055
-            qx = max(sx + rad, 0.0)
-            qy = max(sy + rad, 0.0)
-            sdf_box = math.hypot(qx, qy) + min(max(sx + rad, sy + rad), 0.0) - rad
-            if -size * 0.022 <= sdf_box <= size * 0.008:
-                t = max(0.0, min(1.0, (x + y) / (size * 1.6)))
-                r = _lerp(accent_a[0], accent_b[0], t)
-                g = _lerp(accent_a[1], accent_b[1], t)
-                b = _lerp(accent_a[2], accent_b[2], t)
+                    # 2. 聚焦几何光束（纯黑 -> 高级冷灰线性渐变）
+                    vx = px - origin_x
+                    vy = py - origin_y
+                    proj = (vx + vy) * 0.70710678
+                    perp = abs(vx - vy) * 0.70710678
+                    if 0.0 <= proj <= beam_len:
+                        u = proj / beam_len
+                        half_w = _lerp(grid * 0.020, grid * 0.145, u)
+                        if perp <= half_w:
+                            t = min(1.0, max(0.0, u * 0.92))
+                            r = _lerp(ink[0], beam_end_gray[0], t)
+                            g = _lerp(ink[1], beam_end_gray[1], t)
+                            b = _lerp(ink[2], beam_end_gray[2], t)
 
-            # 主聚焦光束（从左上角射入右下视窗中心）
-            vx = x - ray_origin_x
-            vy_ray = y - ray_origin_y
-            proj = (vx + vy_ray) * 0.70710678
-            perp = abs(vx - vy_ray) * 0.70710678
-            beam_len = size * 0.56
-            if 0.0 <= proj <= beam_len:
-                u = proj / beam_len
-                half_w = _lerp(size * 0.018, size * 0.135, u)
-                if perp <= half_w:
-                    edge = max(0.0, min(1.0, (half_w - perp) / max(1.0, size * 0.012)))
-                    alpha = (0.95 - u * 0.35) * edge
-                    cr = _lerp(core_white[0], accent_a[0], u * 0.7)
-                    cg = _lerp(core_white[1], accent_a[1], u * 0.85)
-                    cb = _lerp(core_white[2], accent_b[2], u)
-                    r = _lerp(r, cr, alpha)
-                    g = _lerp(g, cg, alpha)
-                    b = _lerp(b, cb, alpha)
+                    # 3. 左上信标纯黑圆点
+                    if math.hypot(vx, vy) <= origin_r:
+                        r, g, b = ink
 
-            # 左上角信标太阳原点
-            d_o = math.hypot(x - ray_origin_x, y - ray_origin_y)
-            if d_o <= size * 0.075:
-                edge = max(0.0, min(1.0, (size * 0.075 - d_o) / 4.0))
-                r = _lerp(r, core_white[0], edge)
-                g = _lerp(g, core_white[1], edge)
-                b = _lerp(b, core_white[2], edge)
+                    acc_r += r
+                    acc_g += g
+                    acc_b += b
 
-            row[x * 3] = max(0, min(255, int(r)))
-            row[x * 3 + 1] = max(0, min(255, int(g)))
-            row[x * 3 + 2] = max(0, min(255, int(b)))
+            row[x * 3] = max(0, min(255, int(acc_r * 0.25 + 0.5)))
+            row[x * 3 + 1] = max(0, min(255, int(acc_g * 0.25 + 0.5)))
+            row[x * 3 + 2] = max(0, min(255, int(acc_b * 0.25 + 0.5)))
         rows.append(bytes(row))
 
     _write_png_rgb(out_path, size, size, rows)

@@ -1,12 +1,15 @@
 import 'package:flutter/material.dart';
 
 class SunbeamColors {
-  static const Color amber = Color(0xFFF59E0B);
-  static const Color gold = Color(0xFFFBBF24);
-  static const Color orange = Color(0xFFF97316);
-  static const Color emerald = Color(0xFF10B981);
-  static const Color sky = Color(0xFF38BDF8);
-  static const Color danger = Color(0xFFEF4444);
+  // 苹果原生语义色（仅用于状态指示与警示，杜绝大面积黄/棕/粉）
+  static const Color onlineGreen = Color(0xFF34C759);
+  static const Color warningAmber = Color(0xFFFF9F0A);
+  static const Color dangerRed = Color(0xFFFF3B30);
+
+  // 兼容别名
+  static const Color emerald = onlineGreen;
+  static const Color amber = warningAmber;
+  static const Color danger = dangerRed;
 }
 
 @immutable
@@ -19,9 +22,11 @@ class SunbeamPalette extends ThemeExtension<SunbeamPalette> {
   final Color textSecondary;
   final Color textTertiary;
   final Color accent;
+  final Color accentForeground;
   final Color accentSoft;
   final Color border;
   final Color borderLight;
+  final Color glassFill;
   final bool isDark;
 
   const SunbeamPalette({
@@ -33,39 +38,45 @@ class SunbeamPalette extends ThemeExtension<SunbeamPalette> {
     required this.textSecondary,
     required this.textTertiary,
     required this.accent,
+    required this.accentForeground,
     required this.accentSoft,
     required this.border,
     required this.borderLight,
+    required this.glassFill,
     required this.isDark,
   });
 
   static const SunbeamPalette light = SunbeamPalette(
-    bgBase: Color(0xFFF6F7F9),
+    bgBase: Color(0xFFF2F2F7),
     bgSurface: Color(0xFFFFFFFF),
-    bgElevated: Color(0xFFECEEF2),
-    bgHover: Color(0xFFE2E5EB),
-    textPrimary: Color(0xFF111318),
-    textSecondary: Color(0xFF5A6270),
-    textTertiary: Color(0xFF8C94A3),
-    accent: Color(0xFFD97706),
-    accentSoft: Color(0xFFFEF3C7),
-    border: Color(0xFFDDE1E7),
-    borderLight: Color(0xFFECEEF2),
+    bgElevated: Color(0xFFE5E5EA),
+    bgHover: Color(0xFFD1D1D6),
+    textPrimary: Color(0xFF000000),
+    textSecondary: Color(0xFF6C6C70),
+    textTertiary: Color(0xFFAEAEB2),
+    accent: Color(0xFF000000),
+    accentForeground: Color(0xFFFFFFFF),
+    accentSoft: Color(0xFFE5E5EA),
+    border: Color(0xFFD1D1D6),
+    borderLight: Color(0xFFE5E5EA),
+    glassFill: Color(0xCCF7F7F7),
     isDark: false,
   );
 
   static const SunbeamPalette dark = SunbeamPalette(
-    bgBase: Color(0xFF0A0C10),
-    bgSurface: Color(0xFF12161E),
-    bgElevated: Color(0xFF1A202C),
-    bgHover: Color(0xFF232B3B),
-    textPrimary: Color(0xFFF3F4F6),
-    textSecondary: Color(0xFF9CA3AF),
-    textTertiary: Color(0xFF6B7280),
-    accent: Color(0xFFF59E0B),
-    accentSoft: Color(0xFF2B2111),
-    border: Color(0xFF252C3B),
-    borderLight: Color(0xFF1C222E),
+    bgBase: Color(0xFF000000),
+    bgSurface: Color(0xFF1C1C1E),
+    bgElevated: Color(0xFF2C2C2E),
+    bgHover: Color(0xFF3A3A3C),
+    textPrimary: Color(0xFFFFFFFF),
+    textSecondary: Color(0xFF98989F),
+    textTertiary: Color(0xFF636366),
+    accent: Color(0xFFFFFFFF),
+    accentForeground: Color(0xFF000000),
+    accentSoft: Color(0xFF2C2C2E),
+    border: Color(0xFF38383A),
+    borderLight: Color(0xFF2C2C2E),
+    glassFill: Color(0xCC1C1C1E),
     isDark: true,
   );
 
@@ -79,9 +90,11 @@ class SunbeamPalette extends ThemeExtension<SunbeamPalette> {
     Color? textSecondary,
     Color? textTertiary,
     Color? accent,
+    Color? accentForeground,
     Color? accentSoft,
     Color? border,
     Color? borderLight,
+    Color? glassFill,
     bool? isDark,
   }) {
     return SunbeamPalette(
@@ -93,9 +106,11 @@ class SunbeamPalette extends ThemeExtension<SunbeamPalette> {
       textSecondary: textSecondary ?? this.textSecondary,
       textTertiary: textTertiary ?? this.textTertiary,
       accent: accent ?? this.accent,
+      accentForeground: accentForeground ?? this.accentForeground,
       accentSoft: accentSoft ?? this.accentSoft,
       border: border ?? this.border,
       borderLight: borderLight ?? this.borderLight,
+      glassFill: glassFill ?? this.glassFill,
       isDark: isDark ?? this.isDark,
     );
   }
@@ -112,9 +127,12 @@ class SunbeamPalette extends ThemeExtension<SunbeamPalette> {
       textSecondary: Color.lerp(textSecondary, other.textSecondary, t)!,
       textTertiary: Color.lerp(textTertiary, other.textTertiary, t)!,
       accent: Color.lerp(accent, other.accent, t)!,
+      accentForeground:
+          Color.lerp(accentForeground, other.accentForeground, t)!,
       accentSoft: Color.lerp(accentSoft, other.accentSoft, t)!,
       border: Color.lerp(border, other.border, t)!,
       borderLight: Color.lerp(borderLight, other.borderLight, t)!,
+      glassFill: Color.lerp(glassFill, other.glassFill, t)!,
       isDark: t < 0.5 ? isDark : other.isDark,
     );
   }
@@ -122,5 +140,5 @@ class SunbeamPalette extends ThemeExtension<SunbeamPalette> {
 
 extension SunbeamContextExt on BuildContext {
   SunbeamPalette get sb =>
-      Theme.of(this).extension<SunbeamPalette>() ?? SunbeamPalette.dark;
+      Theme.of(this).extension<SunbeamPalette>() ?? SunbeamPalette.light;
 }

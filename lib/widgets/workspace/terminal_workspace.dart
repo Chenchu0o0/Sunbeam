@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
+import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:xterm/xterm.dart';
 import '../../data/sunbeam_host_client.dart';
@@ -112,11 +113,14 @@ class _TerminalWorkspaceState extends State<TerminalWorkspace> {
 
     return Column(
       children: [
-        // 终端多标签栏
+        // 极简黑白终端标签栏
         Container(
           height: 42,
-          color: p.bgSurface,
-          padding: const EdgeInsets.symmetric(horizontal: 8),
+          decoration: BoxDecoration(
+            color: p.bgSurface,
+            border: Border(bottom: BorderSide(color: p.borderLight, width: 0.5)),
+          ),
+          padding: const EdgeInsets.symmetric(horizontal: 10),
           child: Row(
             children: [
               Expanded(
@@ -128,46 +132,89 @@ class _TerminalWorkspaceState extends State<TerminalWorkspace> {
                     final s = sessions[i];
                     final selected = s.id == _activeSessionId;
                     return Center(
-                      child: InputChip(
-                        label: Text(s.title, style: const TextStyle(fontSize: 12)),
-                        selected: selected,
-                        selectedColor: p.accentSoft,
-                        side: BorderSide(color: selected ? p.accent : p.border),
-                        visualDensity: VisualDensity.compact,
-                        onSelected: (_) => _selectSession(s.id),
-                        onDeleted: () {
-                          widget.client.closePty(s.id);
-                          _terminals.remove(s.id);
-                          if (_activeSessionId == s.id) {
-                            _activeSessionId = null;
-                            widget.onActiveSessionChanged?.call(null);
-                          }
-                          setState(() {});
-                        },
+                      child: GestureDetector(
+                        onTap: () => _selectSession(s.id),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 5,
+                          ),
+                          decoration: BoxDecoration(
+                            color: selected ? p.accent : p.bgBase,
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                s.title,
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w500,
+                                  color: selected
+                                      ? p.accentForeground
+                                      : p.textSecondary,
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              GestureDetector(
+                                onTap: () {
+                                  widget.client.closePty(s.id);
+                                  _terminals.remove(s.id);
+                                  if (_activeSessionId == s.id) {
+                                    _activeSessionId = null;
+                                    widget.onActiveSessionChanged?.call(null);
+                                  }
+                                  setState(() {});
+                                },
+                                child: Icon(
+                                  CupertinoIcons.xmark,
+                                  size: 11,
+                                  color: selected
+                                      ? p.accentForeground.withValues(alpha: 0.7)
+                                      : p.textTertiary,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
                       ),
                     );
                   },
                 ),
               ),
-              IconButton(
-                tooltip: '缩小字体',
-                icon: const Icon(Icons.text_decrease_rounded, size: 18),
+              CupertinoButton(
+                padding: const EdgeInsets.symmetric(horizontal: 6),
+                minimumSize: const Size(28, 28),
                 onPressed: () =>
                     setState(() => _fontSize = (_fontSize - 1).clamp(9, 20)),
+                child: Text(
+                  'A-',
+                  style: TextStyle(fontSize: 12, color: p.textSecondary),
+                ),
               ),
-              IconButton(
-                tooltip: '放大字体',
-                icon: const Icon(Icons.text_increase_rounded, size: 18),
+              CupertinoButton(
+                padding: const EdgeInsets.symmetric(horizontal: 6),
+                minimumSize: const Size(28, 28),
                 onPressed: () =>
                     setState(() => _fontSize = (_fontSize + 1).clamp(9, 20)),
+                child: Text(
+                  'A+',
+                  style: TextStyle(fontSize: 12, color: p.textSecondary),
+                ),
               ),
-              IconButton(
-                tooltip: '新建终端标签',
-                icon: Icon(Icons.add_rounded, color: p.accent),
+              CupertinoButton(
+                padding: const EdgeInsets.only(left: 4),
+                minimumSize: const Size(30, 30),
                 onPressed: () {
                   SunbeamHaptics.light();
                   widget.client.createPty(shell: 'powershell.exe');
                 },
+                child: Icon(
+                  CupertinoIcons.plus,
+                  size: 19,
+                  color: p.textPrimary,
+                ),
               ),
             ],
           ),
@@ -175,56 +222,72 @@ class _TerminalWorkspaceState extends State<TerminalWorkspace> {
 
         // 终端视图主体
         Expanded(
-          child: _activeSessionId == null || sessions.isEmpty
-              ? Center(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(Icons.terminal_rounded,
-                          size: 44, color: p.textTertiary),
-                      const SizedBox(height: 10),
-                      Text(
-                        '尚无打开的远端终端',
-                        style: TextStyle(color: p.textSecondary),
-                      ),
-                      const SizedBox(height: 12),
-                      FilledButton.icon(
-                        onPressed: () =>
-                            widget.client.createPty(shell: 'powershell.exe'),
-                        icon: const Icon(Icons.add_rounded),
-                        label: const Text('新建 PowerShell 终端'),
-                      ),
-                    ],
+          child: Container(
+            color: Colors.black,
+            child: _activeSessionId == null || sessions.isEmpty
+                ? Center(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          CupertinoIcons.chevron_left_slash_chevron_right,
+                          size: 38,
+                          color: Colors.white.withValues(alpha: 0.4),
+                        ),
+                        const SizedBox(height: 12),
+                        Text(
+                          '尚无打开的远端终端',
+                          style: TextStyle(
+                            color: Colors.white.withValues(alpha: 0.65),
+                            fontSize: 13,
+                          ),
+                        ),
+                        const SizedBox(height: 16),
+                        FilledButton.icon(
+                          style: FilledButton.styleFrom(
+                            backgroundColor: Colors.white,
+                            foregroundColor: Colors.black,
+                          ),
+                          onPressed: () =>
+                              widget.client.createPty(shell: 'powershell.exe'),
+                          icon: const Icon(CupertinoIcons.plus, size: 17),
+                          label: const Text('新建终端'),
+                        ),
+                      ],
+                    ),
+                  )
+                : TerminalView(
+                    _ensureTerminal(_activeSessionId!),
+                    textStyle: TerminalStyle(fontSize: _fontSize),
+                    autofocus: false,
                   ),
-                )
-              : TerminalView(
-                  _ensureTerminal(_activeSessionId!),
-                  textStyle: TerminalStyle(fontSize: _fontSize),
-                  autofocus: false,
-                ),
+          ),
         ),
 
-        // 单手终端辅助键栏
+        // 苹果键帽风格单手辅助键栏
         Container(
-          height: 40,
-          color: p.bgElevated,
+          height: 44,
+          decoration: BoxDecoration(
+            color: p.bgBase,
+            border: Border(top: BorderSide(color: p.borderLight, width: 0.5)),
+          ),
           padding: const EdgeInsets.symmetric(horizontal: 6),
           child: ListView(
             scrollDirection: Axis.horizontal,
             children: [
-              _PtyKey('Esc', () => _sendSpecial('\x1b')),
-              _PtyKey('Tab', () => _sendSpecial('\t')),
-              _PtyKey(
+              _PtyKeycap('Esc', () => _sendSpecial('\x1b')),
+              _PtyKeycap('Tab', () => _sendSpecial('\t')),
+              _PtyKeycap(
                 'Ctrl',
                 () => setState(() => _ctrlArmed = !_ctrlArmed),
                 active: _ctrlArmed,
               ),
-              _PtyKey('Ctrl+C', () => _sendSpecial('\x03')),
-              _PtyKey('↑', () => _sendSpecial('\x1b[A')),
-              _PtyKey('↓', () => _sendSpecial('\x1b[B')),
-              _PtyKey('←', () => _sendSpecial('\x1b[D')),
-              _PtyKey('→', () => _sendSpecial('\x1b[C')),
-              _PtyKey('Clear', () => _sendSpecial('clear\r')),
+              _PtyKeycap('Ctrl+C', () => _sendSpecial('\x03')),
+              _PtyKeycap('↑', () => _sendSpecial('\x1b[A')),
+              _PtyKeycap('↓', () => _sendSpecial('\x1b[B')),
+              _PtyKeycap('←', () => _sendSpecial('\x1b[D')),
+              _PtyKeycap('→', () => _sendSpecial('\x1b[C')),
+              _PtyKeycap('Clear', () => _sendSpecial('clear\r')),
             ],
           ),
         ),
@@ -233,38 +296,40 @@ class _TerminalWorkspaceState extends State<TerminalWorkspace> {
   }
 }
 
-class _PtyKey extends StatelessWidget {
+class _PtyKeycap extends StatelessWidget {
   final String label;
   final VoidCallback onTap;
   final bool active;
 
-  const _PtyKey(this.label, this.onTap, {this.active = false});
+  const _PtyKeycap(this.label, this.onTap, {this.active = false});
 
   @override
   Widget build(BuildContext context) {
     final p = context.sb;
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 6),
-      child: Material(
-        color: active ? p.accent : p.bgSurface,
-        borderRadius: BorderRadius.circular(7),
-        child: InkWell(
-          borderRadius: BorderRadius.circular(7),
-          onTap: onTap,
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 10),
-            alignment: Alignment.center,
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(7),
-              border: Border.all(color: active ? p.accent : p.border),
-            ),
-            child: Text(
-              label,
-              style: TextStyle(
-                color: active ? Colors.black : p.textPrimary,
-                fontSize: 12,
-                fontWeight: FontWeight.w600,
+      child: GestureDetector(
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 11),
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: active ? p.accent : p.bgSurface,
+            borderRadius: BorderRadius.circular(8),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: p.isDark ? 0.35 : 0.12),
+                offset: const Offset(0, 1),
+                blurRadius: 0,
               ),
+            ],
+          ),
+          child: Text(
+            label,
+            style: TextStyle(
+              color: active ? p.accentForeground : p.textPrimary,
+              fontSize: 12.5,
+              fontWeight: FontWeight.w500,
             ),
           ),
         ),

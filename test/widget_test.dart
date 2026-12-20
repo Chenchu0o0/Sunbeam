@@ -9,7 +9,7 @@ import 'package:sunbeam/data/theme_controller.dart';
 import 'package:sunbeam/data/voice_input_service.dart';
 
 void main() {
-  testWidgets('Sunbeam renders disconnected home screen',
+  testWidgets('Sunbeam renders minimal iOS home screen',
       (WidgetTester tester) async {
     SharedPreferences.setMockInitialValues({});
     final store = MemorySecretStore();
@@ -34,7 +34,7 @@ void main() {
       ),
     );
     await tester.pump();
-    expect(find.text('Sunbeam 晴束'), findsOneWidget);
+    expect(find.text('Sunbeam'), findsWidgets);
     expect(find.text('发现或配对电脑'), findsOneWidget);
   });
 }
