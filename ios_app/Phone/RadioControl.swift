@@ -225,15 +225,18 @@ struct TranscriptBalloon: View {
             )
             .shadow(color: .black.opacity(0.08), radius: 7, y: 3)
 
-            // 7pt 尖尾
-            HStack {
-                Spacer().frame(width: UIScreen.main.bounds.width * 0.36)
-                BalloonTail()
-                    .fill(.regularMaterial)
-                    .overlay(BalloonTail().stroke(Station.ink.opacity(0.22), lineWidth: 0.7))
-                    .frame(width: 14, height: 7)
-                Spacer()
+            // 7pt 尖尾（使用 GeometryReader 百分比定位，移除已弃用的 UIScreen.main.bounds）
+            GeometryReader { geo in
+                HStack(spacing: 0) {
+                    Spacer().frame(width: max(20, geo.size.width * 0.36))
+                    BalloonTail()
+                        .fill(.regularMaterial)
+                        .overlay(BalloonTail().stroke(Station.ink.opacity(0.22), lineWidth: 0.7))
+                        .frame(width: 14, height: 7)
+                    Spacer(minLength: 0)
+                }
             }
+            .frame(height: 7)
         }
     }
 }

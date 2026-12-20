@@ -13,7 +13,19 @@ struct SunbeamApp: App {
     }
 }
 
-/// 1:1 复刻 Sharkode `RemoteDesktopView`：暖纸主壳 + 顶部双行导航 + 双胶囊 + 视窗舞台 + 底部三形态控制区
+private enum ActiveSheet: String, Identifiable {
+    case windowPicker
+    case deviceShelf
+    case history
+    case settings
+    case pair
+    case draftEditor
+    case terminal
+
+    var id: String { rawValue }
+}
+
+/// 1:1 复刻 Sharkode `RemoteDesktopView`：单一 ActiveSheet 路由 + 暖纸漆黑主壳
 struct RemoteDesktopView: View {
     @ObservedObject var model: SunbeamModel
     @ObservedObject var voice: VoiceEngine
@@ -23,13 +35,8 @@ struct RemoteDesktopView: View {
     @State private var phoneInputText = ""
     @State private var fullscreen = false
 
-    @State private var showWindowPicker = false
-    @State private var showDeviceShelf = false
-    @State private var showHistory = false
-    @State private var showSettings = false
-    @State private var showPair = false
-    @State private var showDraftEditor = false
-    @State private var showTerminal = false
+    @State private var activeSheet: ActiveSheet?
+    @State private var pendingSheetAfterDismiss: ActiveSheet?
 
     private var activeWindowTitle: String {
         if let w = model.windows.first(where: { $0.id == model.activeTarget }) {
@@ -48,49 +55,54 @@ struct RemoteDesktopView: View {
                 connectedStage
             }
         }
-        .sheet(isPresented: $showWindowPicker) {
-            WindowPickerSheet(model: model)
+        .sheet(item: $activeSheet, onDismiss: {
+            if let next = pendingSheetAfterDismiss {
+                pendingSheetAfterDismiss = nil
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+                    activeSheet = next
+                }
+            }
+        }) { sheet in
+            switch sheet {
+            case .windowPicker:
+                WindowPickerSheet(model: model)
+                    .presentationDetents([.medium, .fraction(0.92)])
+                    .presentationDragIndicator(.visible)
+            case .deviceShelf:
+                DeviceShelfSheet(model: model, onOpenPair: {
+                    pendingSheetAfterDismiss = .pair
+                    activeSheet = nil
+                })
                 .presentationDetents([.medium, .fraction(0.92)])
                 .presentationDragIndicator(.visible)
-        }
-        .sheet(isPresented: $showDeviceShelf) {
-            DeviceShelfSheet(model: model, onOpenPair: { showPair = true })
-                .presentationDetents([.medium, .fraction(0.92)])
-                .presentationDragIndicator(.visible)
-        }
-        .sheet(isPresented: $showHistory) {
-            SentHistorySheet(model: model)
-                .presentationDetents([.medium, .fraction(0.92)])
-                .presentationDragIndicator(.visible)
-        }
-        .sheet(isPresented: $showSettings) {
-            PhoneSettingsSheet(model: model, voice: voice)
-                .presentationDetents([.fraction(0.93)])
-                .presentationDragIndicator(.visible)
-        }
-        .sheet(isPresented: $showPair) {
-            PairScannerSheet(model: model)
-                .presentationDetents([.large])
-        }
-        .sheet(isPresented: $showDraftEditor) {
-            DraftEditorSheet(model: model)
-                .presentationDetents([.medium, .large])
-                .presentationDragIndicator(.visible)
-        }
-        .sheet(isPresented: $showTerminal) {
-            TerminalSheet(model: model)
-                .presentationDetents([.fraction(0.88), .large])
-                .presentationDragIndicator(.visible)
+            case .history:
+                SentHistorySheet(model: model)
+                    .presentationDetents([.medium, .fraction(0.92)])
+                    .presentationDragIndicator(.visible)
+            case .settings:
+                PhoneSettingsSheet(model: model, voice: voice)
+                    .presentationDetents([.fraction(0.93)])
+                    .presentationDragIndicator(.visible)
+            case .pair:
+                PairScannerSheet(model: model)
+                    .presentationDetents([.large])
+            case .draftEditor:
+                DraftEditorSheet(model: model)
+                    .presentationDetents([.medium, .large])
+                    .presentationDragIndicator(.visible)
+            case .terminal:
+                TerminalSheet(model: model)
+                    .presentationDetents([.fraction(0.88), .large])
+                    .presentationDragIndicator(.visible)
+            }
         }
     }
 
     // MARK: - 已连接主控台（4 段结构）
     private var connectedStage: some View {
         VStack(spacing: 0) {
-            // 1. 顶部双行导航（全屏或系统输入法展开时隐藏）
             if !fullscreen && !phoneInputActive {
                 VStack(spacing: 12) {
-                    // 第一行：左品牌标 + 右纯图标组（44x44 热区，无底框）
                     HStack(spacing: 0) {
                         StationWordmark()
                         Spacer()
@@ -100,16 +112,15 @@ struct RemoteDesktopView: View {
                                 if manualPadOpen { phoneInputActive = false }
                             }
                         }
-                        topIcon("terminal", active: false) { showTerminal = true }
-                        topIcon("clock.arrow.circlepath", active: false) { showHistory = true }
-                        topIcon("qrcode.viewfinder", active: false) { showPair = true }
-                        topIcon("gearshape", active: false) { showSettings = true }
+                        topIcon("terminal", active: false) { activeSheet = .terminal }
+                        topIcon("clock.arrow.circlepath", active: false) { activeSheet = .history }
+                        topIcon("qrcode.viewfinder", active: false) { activeSheet = .pair }
+                        topIcon("gearshape", active: false) { activeSheet = .settings }
                     }
 
-                    // 第二行：左描边胶囊（窗口选择器）+ 右浅灰胶囊（设备选择器）
                     HStack(spacing: 10) {
                         Button {
-                            showWindowPicker = true
+                            activeSheet = .windowPicker
                         } label: {
                             HStack(spacing: 6) {
                                 Image(systemName: "macwindow")
@@ -131,7 +142,7 @@ struct RemoteDesktopView: View {
                         }
 
                         Button {
-                            showDeviceShelf = true
+                            activeSheet = .deviceShelf
                         } label: {
                             HStack(spacing: 6) {
                                 Circle()
@@ -183,7 +194,6 @@ struct RemoteDesktopView: View {
                 .padding(.bottom, 6)
             }
 
-            // 2 & 3. 视窗舞台 + 40pt 拖拽把柄 + 微网格 / ManualGlassPad
             DesktopCanvasStage(
                 model: model,
                 manualPadOpen: $manualPadOpen,
@@ -194,7 +204,6 @@ struct RemoteDesktopView: View {
                 }
             )
 
-            // 4. 底部对讲胶囊 或 贴键盘 PhoneInputBar
             if !fullscreen {
                 if phoneInputActive {
                     PhoneInputBar(
@@ -210,7 +219,7 @@ struct RemoteDesktopView: View {
                     RadioControl(
                         model: model,
                         voice: voice,
-                        onEditDraft: { showDraftEditor = true },
+                        onEditDraft: { activeSheet = .draftEditor },
                         onSendDraft: {
                             let text = model.draftText.trimmingCharacters(in: .whitespacesAndNewlines)
                             guard !text.isEmpty else { return }
@@ -227,7 +236,7 @@ struct RemoteDesktopView: View {
         }
     }
 
-    // MARK: - 未连接首页（1:1 复刻 Sharkode 暖纸微网格 + 左下角大标题与漆黑主按钮）
+    // MARK: - 未连接首页
     private var unpairedHome: some View {
         ZStack {
             PreviewGrid().ignoresSafeArea()
@@ -237,14 +246,18 @@ struct RemoteDesktopView: View {
                     HStack(spacing: 0) {
                         StationWordmark()
                         Spacer()
-                        topIcon("clock.arrow.circlepath", active: false) { showHistory = true }
-                        topIcon("qrcode.viewfinder", active: false) { showPair = true }
-                        topIcon("gearshape", active: false) { showSettings = true }
+                        topIcon("clock.arrow.circlepath", active: false) { activeSheet = .history }
+                        topIcon("qrcode.viewfinder", active: false) { activeSheet = .pair }
+                        topIcon("gearshape", active: false) { activeSheet = .settings }
                     }
                     HStack {
                         Spacer()
                         Button {
-                            if model.hosts.isEmpty { showPair = true } else { showDeviceShelf = true }
+                            if model.hosts.isEmpty {
+                                activeSheet = .pair
+                            } else {
+                                activeSheet = .deviceShelf
+                            }
                         } label: {
                             HStack(spacing: 6) {
                                 Image(systemName: "desktopcomputer").font(.system(size: 14))
@@ -289,7 +302,7 @@ struct RemoteDesktopView: View {
                         }
                     } else {
                         Button {
-                            showPair = true
+                            activeSheet = .pair
                         } label: {
                             HStack {
                                 Spacer()

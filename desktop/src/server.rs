@@ -459,7 +459,7 @@ async fn handle_ws(socket: WebSocket, state: AppState) {
                                 let settings = state.config.lock().unwrap().notify.clone();
                                 let res = state
                                     .notifier
-                                    .send(&settings, "Sunbeam 晴束", "这是一条来自 Windows 桌面伴侣的测试推送。")
+                                    .send(&settings, "Sunbeam", "这是一条来自 Windows 桌面伴侣的测试推送。")
                                     .await;
                                 match res {
                                     Ok(message) => send_json(&out_tx, &ServerMessage::NotifyResult { ok: true, message }).await,

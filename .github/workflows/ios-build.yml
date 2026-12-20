@@ -44,6 +44,11 @@ jobs:
             CODE_SIGN_IDENTITY="" \
             build
 
+      - name: Verify AppIcon and LaunchScreen in built Info.plist
+        run: |
+          plutil -p build/DerivedData/Build/Products/Release-iphoneos/Sunbeam.app/Info.plist | grep -E "CFBundleIcon|UILaunchScreen|CFBundleDisplayName"
+          ls -la build/DerivedData/Build/Products/Release-iphoneos/Sunbeam.app/AppIcon* || true
+
       - name: Package unsigned IPA
         run: |
           rm -rf Payload Sunbeam-unsigned.ipa

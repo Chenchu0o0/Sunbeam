@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// 1:1 复刻 Sharkode 暖纸 + 漆黑美学常量
+/// 原生 iOS 暖纸 + 墨黑极简设计常量（1:1 对齐 Sharkode）
 enum Station {
     static let paper = Color(red: 0.973, green: 0.969, blue: 0.953) // #F8F7F3
     static let ink = Color(white: 0.105)                           // #1B1B1B
@@ -8,55 +8,43 @@ enum Station {
     static let cancelRed = Color(red: 0.38, green: 0.09, blue: 0.12) // #61171F
     static let danger = Color(red: 0.80, green: 0.20, blue: 0.18)  // #CC332E
     static let online = Color(red: 0.204, green: 0.780, blue: 0.349) // #34C759
-    static let focusSage = Color(red: 0.310, green: 0.349, blue: 0.310) // #4F594F
 }
 
-/// 图标 A：白底黑「几何晴束」原生 SwiftUI 矢量标
+/// 白底纯黑极简高级风 Sunbeam 品牌标（与桌面 AppIcon 完全一致：三道 -30° 圆角斜切光束）
 struct SunbeamBrandMark: View {
     var size: CGFloat = 29
 
     var body: some View {
         ZStack {
-            RoundedRectangle(cornerRadius: size * 0.24, style: .continuous)
+            RoundedRectangle(cornerRadius: size * 0.23, style: .continuous)
                 .fill(Color.white)
                 .overlay(
-                    RoundedRectangle(cornerRadius: size * 0.24, style: .continuous)
-                        .stroke(Station.ink.opacity(0.14), lineWidth: 0.6)
-                )
-            Canvas { ctx, sz in
-                let w = sz.width
-                let h = sz.height
-                let ink = Color(red: 0.05, green: 0.05, blue: 0.06)
-
-                // 右下圆角窗口轮廓
-                let box = CGRect(x: w * 0.39, y: h * 0.41, width: w * 0.41, height: h * 0.35)
-                let boxPath = Path(roundedRect: box, cornerRadius: w * 0.085)
-                ctx.stroke(boxPath, with: .color(ink), lineWidth: w * 0.068)
-
-                // 左上切入窗口的几何光束
-                var beam = Path()
-                beam.move(to: CGPoint(x: w * 0.24, y: h * 0.24))
-                beam.addLine(to: CGPoint(x: w * 0.69, y: h * 0.47))
-                beam.addLine(to: CGPoint(x: w * 0.47, y: h * 0.69))
-                beam.closeSubpath()
-                ctx.fill(
-                    beam,
-                    with: .linearGradient(
-                        Gradient(colors: [
-                            ink,
-                            Color(white: 0.20),
-                            Color(white: 0.56),
-                        ]),
-                        startPoint: CGPoint(x: w * 0.24, y: h * 0.24),
-                        endPoint: CGPoint(x: w * 0.69, y: h * 0.69)
-                    )
+                    RoundedRectangle(cornerRadius: size * 0.23, style: .continuous)
+                        .stroke(Station.ink.opacity(0.12), lineWidth: 0.6)
                 )
 
-                // 左上信标原点
-                let r = w * 0.082
-                let dot = Path(ellipseIn: CGRect(x: w * 0.24 - r, y: h * 0.24 - r, width: r * 2, height: r * 2))
-                ctx.fill(dot, with: .color(ink))
+            VStack(spacing: size * 0.125) {
+                HStack(spacing: 0) {
+                    Spacer(minLength: 0)
+                    Capsule()
+                        .fill(Color(white: 0.06))
+                        .frame(width: size * 0.42, height: size * 0.115)
+                }
+                .frame(width: size * 0.56)
+
+                Capsule()
+                    .fill(Color(white: 0.06))
+                    .frame(width: size * 0.56, height: size * 0.125)
+
+                HStack(spacing: 0) {
+                    Capsule()
+                        .fill(Color(white: 0.06))
+                        .frame(width: size * 0.42, height: size * 0.115)
+                    Spacer(minLength: 0)
+                }
+                .frame(width: size * 0.56)
             }
+            .rotationEffect(.degrees(-30))
         }
         .frame(width: size, height: size)
         .accessibilityHidden(true)
@@ -65,8 +53,8 @@ struct SunbeamBrandMark: View {
 
 struct StationWordmark: View {
     var body: some View {
-        HStack(alignment: .center, spacing: 7) {
-            SunbeamBrandMark(size: 29)
+        HStack(alignment: .center, spacing: 8) {
+            SunbeamBrandMark(size: 28)
             Text("Sunbeam")
                 .font(.system(size: 19, weight: .bold, design: .rounded))
                 .tracking(-0.45)

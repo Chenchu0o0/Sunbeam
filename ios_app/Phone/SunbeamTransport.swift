@@ -4,13 +4,15 @@ import Network
 import Security
 import UIKit
 
-/// 自签 TLS SHA-256 指纹校验委托（零外部依赖，与 Rust 端完全一致）
+/// 自签 TLS SHA-256 指纹校验委托
 final class PinnedTLSDelegate: NSObject, URLSessionDelegate {
     let expectedFingerprint: String?
     var capturedFingerprint: String?
 
     init(expectedFingerprint: String?) {
-        self.expectedFingerprint = expectedFingerprint?.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        self.expectedFingerprint = expectedFingerprint?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .uppercased()
     }
 
     static func sha256Hex(of der: Data) -> String {
@@ -41,7 +43,6 @@ final class PinnedTLSDelegate: NSObject, URLSessionDelegate {
                 completionHandler(.cancelAuthenticationChallenge, nil)
             }
         } else {
-            // 仅在非扫码初次探测指纹（probeHost）时放行并回传指纹供用户弹窗核对
             completionHandler(.useCredential, URLCredential(trust: trust))
         }
     }
@@ -101,7 +102,7 @@ enum ConnectionPhase: Equatable {
     case failed(String)
 }
 
-/// 核心状态与直连引擎（mDNS 发现 + Smart Dial LAN/Tailscale 优选 + WSS 多路复用 + ConPTY + Bark/ntfy）
+/// 核心状态与直连引擎（已加固：NWConnection 持有去重、安全 NSNumber 解包、延后 mDNS 启动）
 @MainActor
 final class SunbeamModel: ObservableObject {
     @Published var hosts: [HostProfile] = []
@@ -134,7 +135,9 @@ final class SunbeamModel: ObservableObject {
     private var reconnectTask: Task<Void, Never>?
     private var reconnectAttempt = 0
     private var manualDisconnect = false
+
     private var mdnsBrowser: NWBrowser?
+    private var activeProbes: [String: NWConnection] = [:]
 
     private let hostsKey = "sunbeam.v2.hosts"
     private let lastHostKey = "sunbeam.v2.last_host"
@@ -145,9 +148,14 @@ final class SunbeamModel: ObservableObject {
 
     init() {
         loadPersistedState()
-        startMdnsDiscovery()
-        if let profile = activeProfile {
-            Task { await connectHost(profile) }
+        // 延后到首帧渲染完毕再启动 mDNS 与重连，避免启动瞬间抢占系统权限弹窗
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 250_000_000)
+            guard let self else { return }
+            self.startMdnsDiscovery()
+            if let profile = self.activeProfile {
+                await self.connectHost(profile)
+            }
         }
     }
 
@@ -213,9 +221,12 @@ final class SunbeamModel: ObservableObject {
         UserDefaults.standard.removeObject(forKey: historyKey)
     }
 
-    // MARK: - mDNS 局域网发现
+    // MARK: - mDNS 局域网发现（按 hostId 去重 + 自动超时清理）
     func startMdnsDiscovery() {
         mdnsBrowser?.cancel()
+        for (_, conn) in activeProbes { conn.cancel() }
+        activeProbes.removeAll()
+
         let params = NWParameters()
         params.includePeerToPeer = true
         let browser = NWBrowser(for: .bonjour(type: "_sunbeam._tcp", domain: nil), using: params)
@@ -236,41 +247,57 @@ final class SunbeamModel: ObservableObject {
             var version = "0.1.0"
             var port = 9420
             if case let .bonjour(txt) = result.metadata {
-                if let v = txt["host_id"] { hostId = v }
-                if let v = txt["name"] { displayName = v }
-                if let v = txt["ver"] { version = v }
-                if let v = txt["port"], let p = Int(v) { port = p }
+                if let v = txt["host_id"], !v.isEmpty { hostId = v }
+                if let v = txt["name"], !v.isEmpty { displayName = v }
+                if let v = txt["ver"], !v.isEmpty { version = v }
+                if let v = txt["port"], let p = Int(v), p > 0 { port = p }
             }
-            // 解析 Bonjour Endpoint 到具体 IP
+
+            if activeProbes[hostId] != nil { continue }
+
             let conn = NWConnection(to: result.endpoint, using: .tcp)
+            activeProbes[hostId] = conn
             conn.stateUpdateHandler = { [weak self] state in
-                if case .ready = state,
-                   let path = conn.currentPath,
-                   let remote = path.remoteEndpoint,
-                   case let .hostPort(host, p) = remote {
-                    let rawHost = "\(host)"
-                    let cleanIp = rawHost.components(separatedBy: "%").first ?? rawHost
-                    let resolvedPort = Int(p.rawValue)
-                    conn.cancel()
-                    Task { @MainActor in
-                        let item = DiscoveredHost(
-                            hostId: hostId,
-                            name: displayName,
-                            address: cleanIp,
-                            port: resolvedPort > 0 ? resolvedPort : port,
-                            version: version
-                        )
-                        if let idx = self?.discovered.firstIndex(where: { $0.hostId == hostId }) {
-                            self?.discovered[idx] = item
-                        } else {
-                            self?.discovered.append(item)
+                switch state {
+                case .ready:
+                    if let path = conn.currentPath,
+                       let remote = path.remoteEndpoint,
+                       case let .hostPort(host, p) = remote {
+                        let rawHost = "\(host)"
+                        let cleanIp = rawHost.components(separatedBy: "%").first ?? rawHost
+                        let resolvedPort = Int(p.rawValue)
+                        Task { @MainActor in
+                            guard let self else { return }
+                            self.activeProbes.removeValue(forKey: hostId)?.cancel()
+                            let item = DiscoveredHost(
+                                hostId: hostId,
+                                name: displayName,
+                                address: cleanIp,
+                                port: resolvedPort > 0 ? resolvedPort : port,
+                                version: version
+                            )
+                            if let idx = self.discovered.firstIndex(where: { $0.hostId == hostId }) {
+                                self.discovered[idx] = item
+                            } else {
+                                self.discovered.append(item)
+                            }
                         }
                     }
-                } else if case .failed = state {
-                    conn.cancel()
+                case .failed, .cancelled:
+                    Task { @MainActor in
+                        self?.activeProbes.removeValue(forKey: hostId)
+                    }
+                default:
+                    break
                 }
             }
             conn.start(queue: .global(qos: .utility))
+
+            // 3 秒超时兜底释放探测连接
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: 3_000_000_000)
+                self?.activeProbes.removeValue(forKey: hostId)?.cancel()
+            }
         }
     }
 
@@ -300,7 +327,7 @@ final class SunbeamModel: ObservableObject {
             fingerprint: fp,
             lanIps: json["lan_ips"] as? [String] ?? [],
             tailscaleIp: json["tailscale_ip"] as? String,
-            port: json["port"] as? Int ?? port
+            port: (json["port"] as? NSNumber)?.intValue ?? port
         )
     }
 
@@ -366,7 +393,7 @@ final class SunbeamModel: ObservableObject {
             lanIps: lanIps,
             tailscaleIp: tsIp,
             customHost: nil,
-            port: json["port"] as? Int ?? port,
+            port: (json["port"] as? NSNumber)?.intValue ?? port,
             quality: .balanced,
             keepAwake: true,
             barkUrl: nil,
@@ -397,7 +424,7 @@ final class SunbeamModel: ObservableObject {
         return nil
     }
 
-    // MARK: - Smart Dial + WSS 多路复用
+    // MARK: - Smart Dial + WSS
     func connectHost(_ profile: HostProfile) async {
         disconnect(manual: true)
         manualDisconnect = false
@@ -413,7 +440,6 @@ final class SunbeamModel: ObservableObject {
             return
         }
 
-        // 并发测速选择最低 RTT 端点（LAN 优先，外出自动落至 Tailscale）
         var best: (HostEndpoint, Int)?
         await withTaskGroup(of: (HostEndpoint, Int?).self) { group in
             for ep in candidates {
@@ -424,7 +450,9 @@ final class SunbeamModel: ObservableObject {
             }
             for await (ep, rtt) in group {
                 if let rtt {
-                    if best == nil || rtt < best!.1 {
+                    if let current = best {
+                        if rtt < current.1 { best = (ep, rtt) }
+                    } else {
                         best = (ep, rtt)
                     }
                 }
@@ -472,8 +500,8 @@ final class SunbeamModel: ObservableObject {
                         break
                     }
                     self.receiveLoop(task: task, profile: profile, endpoint: endpoint)
-                case .failure(let err):
-                    self.handleSocketLost(reason: err.localizedDescription, profile: profile, endpoint: endpoint)
+                case .failure:
+                    self.handleSocketLost(profile: profile, endpoint: endpoint)
                 }
             }
         }
@@ -532,12 +560,13 @@ final class SunbeamModel: ObservableObject {
                 ptySessions.append(decoded)
             }
         case "pty.closed":
-            if let id = map["id"] as? UInt32 {
+            if let id = (map["id"] as? NSNumber)?.uint32Value {
                 ptySessions.removeAll { $0.id == id }
                 ptyBuffers.removeValue(forKey: id)
             }
         case "cursor.pos":
-            if let nx = map["nx"] as? Double, let ny = map["ny"] as? Double {
+            if let nx = (map["nx"] as? NSNumber)?.doubleValue,
+               let ny = (map["ny"] as? NSNumber)?.doubleValue {
                 cursorNorm = CGPoint(x: nx, y: ny)
             }
         case "host.status":
@@ -546,7 +575,7 @@ final class SunbeamModel: ObservableObject {
         case "notify.result":
             notifyFeedback = map["message"] as? String
         case "pong":
-            if let ts = map["ts"] as? Int64 {
+            if let ts = (map["ts"] as? NSNumber)?.int64Value {
                 let now = Int64(Date().timeIntervalSince1970 * 1000)
                 rttMs = max(0, min(9999, Int(now - ts)))
             }
@@ -555,7 +584,7 @@ final class SunbeamModel: ObservableObject {
         }
     }
 
-    private func handleSocketLost(reason: String, profile: HostProfile, endpoint: HostEndpoint) {
+    private func handleSocketLost(profile: HostProfile, endpoint: HostEndpoint) {
         stopPingTimer()
         wsTask = nil
         wsSession?.invalidateAndCancel()
@@ -609,7 +638,6 @@ final class SunbeamModel: ObservableObject {
         wsTask.send(.string(str)) { _ in }
     }
 
-    // MARK: - 远程操控指令
     func refreshWindows() { sendJSON(["type": "window.list"]) }
 
     func startCapture(_ target: String, quality: VideoQuality? = nil) {

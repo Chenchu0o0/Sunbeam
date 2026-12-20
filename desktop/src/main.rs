@@ -29,7 +29,7 @@ use crate::pty::PtyManager;
 use crate::server::{build_router, render_pair_html, AppState};
 
 #[derive(Parser, Debug)]
-#[command(name = "sunbeam-host", about = "Sunbeam（晴束）Windows 无服务器桌面伴侣")]
+#[command(name = "sunbeam-host", about = "Sunbeam Windows 无服务器桌面伴侣")]
 struct Cli {
     /// 监听端口（默认 9420）
     #[arg(long)]
@@ -117,7 +117,7 @@ async fn main() {
             let idle_dur = Duration::from_secs(settings.idle_secs.max(3));
             let idle_sessions = notify_state.pty.drain_idle_notifications(idle_dur);
             for s in idle_sessions {
-                let title = "Sunbeam 晴束 · 终端任务已静默";
+                let title = "Sunbeam · 终端任务已静默";
                 let body = format!("「{}」可能已完成或正在等待你的输入", s.title);
                 let _ = notify_state.notifier.send(&settings, title, &body).await;
             }
@@ -128,7 +128,7 @@ async fn main() {
     let pin = pairing.lock().unwrap().pin().to_string();
     let pair_uri = build_pair_uri(&host_id, &host_name, &addrs.all_ips(), port, &pin, &fingerprint);
     println!("============================================================");
-    println!("  Sunbeam 晴束 · Windows 桌面伴侣已启动");
+    println!("  Sunbeam · Windows 桌面伴侣已启动");
     println!("  主机名称 : {host_name} ({host_id})");
     println!("  监听端口 : {port} (HTTPS / WSS 自签 TLS)");
     println!("  局域网 IP: {}", if addrs.lan_ips.is_empty() { "未检测到".to_string() } else { addrs.lan_ips.join(", ") });

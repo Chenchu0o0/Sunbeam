@@ -45,11 +45,12 @@ struct DesktopCanvasStage: View {
             }
         } else {
             GeometryReader { geo in
-                let totalH = geo.size.height
+                let totalH = max(0, geo.size.height)
                 let handleH: CGFloat = 40
-                let minCanvas: CGFloat = 150
-                let maxCanvas = max(minCanvas, totalH - handleH - (manualPadOpen ? 260 : 12))
-                let canvasH = min(maxCanvas, max(minCanvas, totalH * viewportRatio))
+                let minCanvas: CGFloat = 120
+                let reserve: CGFloat = manualPadOpen ? 260 : 12
+                let available = max(minCanvas, totalH - handleH - reserve)
+                let canvasH = totalH > 40 ? min(available, max(minCanvas, totalH * viewportRatio)) : 0
 
                 VStack(spacing: 0) {
                     canvasView(isFullscreen: false)

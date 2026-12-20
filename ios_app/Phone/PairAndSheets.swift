@@ -607,20 +607,15 @@ struct QRScannerRepresentable: UIViewControllerRepresentable {
 final class QRScannerViewController: UIViewController, AVCaptureMetadataOutputObjectsDelegate {
     var onDetect: ((String) -> Void)?
     private let session = AVCaptureSession()
+    private let sessionQueue = DispatchQueue(label: "com.sunbeam.qr.session")
     private var previewLayer: AVCaptureVideoPreviewLayer?
+    private var configured = false
+    private var didEmit = false
+    private var statusLabel: UILabel?
 
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .black
-        guard let device = AVCaptureDevice.default(for: .video),
-              let input = try? AVCaptureDeviceInput(device: device),
-              session.canAddInput(input) else { return }
-        session.addInput(input)
-        let output = AVCaptureMetadataOutput()
-        guard session.canAddOutput(output) else { return }
-        session.addOutput(output)
-        output.setMetadataObjectsDelegate(self, queue: .main)
-        output.metadataObjectTypes = [.qr]
 
         let layer = AVCaptureVideoPreviewLayer(session: session)
         layer.videoGravity = .resizeAspectFill
@@ -628,8 +623,80 @@ final class QRScannerViewController: UIViewController, AVCaptureMetadataOutputOb
         view.layer.addSublayer(layer)
         previewLayer = layer
 
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            self?.session.startRunning()
+        checkPermissionAndStart()
+    }
+
+    private func showStatus(_ text: String) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            let label = self.statusLabel ?? {
+                let l = UILabel()
+                l.textColor = .white
+                l.font = .systemFont(ofSize: 15, weight: .medium)
+                l.textAlignment = .center
+                l.numberOfLines = 0
+                l.translatesAutoresizingMaskIntoConstraints = false
+                self.view.addSubview(l)
+                NSLayoutConstraint.activate([
+                    l.centerXAnchor.constraint(equalTo: self.view.centerXAnchor),
+                    l.centerYAnchor.constraint(equalTo: self.view.centerYAnchor),
+                    l.leadingAnchor.constraint(greaterThanOrEqualTo: self.view.leadingAnchor, constant: 32),
+                    l.trailingAnchor.constraint(lessThanOrEqualTo: self.view.trailingAnchor, constant: -32),
+                ])
+                self.statusLabel = l
+                return l
+            }()
+            label.text = text
+        }
+    }
+
+    private func checkPermissionAndStart() {
+        switch AVCaptureDevice.authorizationStatus(for: .video) {
+        case .authorized:
+            configureAndStart()
+        case .notDetermined:
+            AVCaptureDevice.requestAccess(for: .video) { [weak self] granted in
+                if granted {
+                    self?.configureAndStart()
+                } else {
+                    self?.showStatus("请在系统设置中允许相机权限，\n或点右上角「手动输入」。")
+                }
+            }
+        default:
+            showStatus("相机权限未开启，\n请在系统设置中允许或点右上角「手动输入」。")
+        }
+    }
+
+    private func configureAndStart() {
+        sessionQueue.async { [weak self] in
+            guard let self else { return }
+            if !self.configured {
+                guard let device = AVCaptureDevice.default(for: .video) else {
+                    self.showStatus("当前设备无可用相机，请点右上角「手动输入」。")
+                    return
+                }
+                guard let input = try? AVCaptureDeviceInput(device: device) else {
+                    self.showStatus("无法初始化相机输入，请重试。")
+                    return
+                }
+                self.session.beginConfiguration()
+                if self.session.canAddInput(input) {
+                    self.session.addInput(input)
+                }
+                let output = AVCaptureMetadataOutput()
+                if self.session.canAddOutput(output) {
+                    self.session.addOutput(output)
+                    output.setMetadataObjectsDelegate(self, queue: .main)
+                    if output.availableMetadataObjectTypes.contains(.qr) {
+                        output.metadataObjectTypes = [.qr]
+                    }
+                }
+                self.session.commitConfiguration()
+                self.configured = true
+            }
+            if !self.session.isRunning {
+                self.session.startRunning()
+            }
         }
     }
 
@@ -640,8 +707,11 @@ final class QRScannerViewController: UIViewController, AVCaptureMetadataOutputOb
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            self?.session.stopRunning()
+        sessionQueue.async { [weak self] in
+            guard let self else { return }
+            if self.session.isRunning {
+                self.session.stopRunning()
+            }
         }
     }
 
@@ -650,9 +720,17 @@ final class QRScannerViewController: UIViewController, AVCaptureMetadataOutputOb
         didOutput metadataObjects: [AVMetadataObject],
         from connection: AVCaptureConnection
     ) {
-        if let obj = metadataObjects.first as? AVMetadataMachineReadableCodeObject,
-           let val = obj.stringValue {
-            onDetect?(val)
+        guard !didEmit,
+              let obj = metadataObjects.first as? AVMetadataMachineReadableCodeObject,
+              let val = obj.stringValue else { return }
+        didEmit = true
+        sessionQueue.async { [weak self] in
+            if self?.session.isRunning == true {
+                self?.session.stopRunning()
+            }
+            DispatchQueue.main.async {
+                self?.onDetect?(val)
+            }
         }
     }
 }
