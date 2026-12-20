@@ -35,6 +35,6 @@ void main() {
     );
     await tester.pump();
     expect(find.text('Sunbeam'), findsWidgets);
-    expect(find.text('发现或配对电脑'), findsOneWidget);
+    expect(find.text('扫描绑定码'), findsOneWidget);
   });
 }

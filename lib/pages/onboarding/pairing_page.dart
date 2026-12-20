@@ -168,7 +168,10 @@ class _PairingPageState extends State<PairingPage> {
     final p = context.sb;
     final manager = context.watch<HostManager>();
 
-    return Scaffold(
+    return GestureDetector(
+      behavior: HitTestBehavior.translucent,
+      onTap: () => FocusManager.instance.primaryFocus?.unfocus(),
+      child: Scaffold(
       backgroundColor: p.bgBase,
       appBar: AppBar(
         backgroundColor: p.bgBase,
@@ -363,6 +366,8 @@ class _PairingPageState extends State<PairingPage> {
                           child: CupertinoTextField(
                             controller: _addressController,
                             placeholder: '192.168.1.10 或 100.x.y.z',
+                            onTapOutside: (_) =>
+                                FocusManager.instance.primaryFocus?.unfocus(),
                             padding: const EdgeInsets.symmetric(
                               horizontal: 12,
                               vertical: 10,
@@ -389,6 +394,8 @@ class _PairingPageState extends State<PairingPage> {
                             keyboardType: TextInputType.number,
                             textAlign: TextAlign.center,
                             placeholder: '9420',
+                            onTapOutside: (_) =>
+                                FocusManager.instance.primaryFocus?.unfocus(),
                             padding: const EdgeInsets.symmetric(
                               horizontal: 8,
                               vertical: 10,
@@ -438,6 +445,7 @@ class _PairingPageState extends State<PairingPage> {
             ],
           ),
         ],
+      ),
       ),
     );
   }

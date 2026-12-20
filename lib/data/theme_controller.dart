@@ -6,7 +6,7 @@ class ThemeController extends ChangeNotifier {
   static const String _themeModeKey = 'sunbeam.v1.theme_mode';
 
   SecretStore _store = KeychainSecretStore();
-  ThemeMode _themeMode = ThemeMode.system;
+  ThemeMode _themeMode = ThemeMode.light;
 
   ThemeController._internal();
 
@@ -20,9 +20,9 @@ class ThemeController extends ChangeNotifier {
     }
     final rawMode = await _store.read(_themeModeKey);
     _themeMode = switch (rawMode) {
-      'light' => ThemeMode.light,
       'dark' => ThemeMode.dark,
-      _ => ThemeMode.system,
+      'system' => ThemeMode.system,
+      _ => ThemeMode.light,
     };
     notifyListeners();
   }

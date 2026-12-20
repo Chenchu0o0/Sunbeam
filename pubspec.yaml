@@ -10,6 +10,7 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
+  cupertino_icons: ^1.0.8
 
   # 安全存储与本地持久化
   flutter_secure_storage: ^11.2.0

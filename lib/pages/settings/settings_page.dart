@@ -53,7 +53,10 @@ class _SettingsPageState extends State<SettingsPage> {
     final profile = manager.activeProfile;
     final client = manager.client;
 
-    return Scaffold(
+    return GestureDetector(
+      behavior: HitTestBehavior.translucent,
+      onTap: () => FocusManager.instance.primaryFocus?.unfocus(),
+      child: Scaffold(
       backgroundColor: p.bgBase,
       appBar: AppBar(
         backgroundColor: p.bgBase,
@@ -173,6 +176,8 @@ class _SettingsPageState extends State<SettingsPage> {
                       CupertinoTextField(
                         controller: _barkCtrl,
                         placeholder: 'Bark Key 或完整 URL',
+                        onTapOutside: (_) =>
+                            FocusManager.instance.primaryFocus?.unfocus(),
                         padding: const EdgeInsets.symmetric(
                           horizontal: 12,
                           vertical: 10,
@@ -189,6 +194,8 @@ class _SettingsPageState extends State<SettingsPage> {
                       CupertinoTextField(
                         controller: _ntfyCtrl,
                         placeholder: 'ntfy Topic URL（可选）',
+                        onTapOutside: (_) =>
+                            FocusManager.instance.primaryFocus?.unfocus(),
                         padding: const EdgeInsets.symmetric(
                           horizontal: 12,
                           vertical: 10,
@@ -297,6 +304,8 @@ class _SettingsPageState extends State<SettingsPage> {
                       CupertinoTextField(
                         controller: _customHostCtrl,
                         placeholder: '备用自定义地址 / 域名（可选）',
+                        onTapOutside: (_) =>
+                            FocusManager.instance.primaryFocus?.unfocus(),
                         padding: const EdgeInsets.symmetric(
                           horizontal: 12,
                           vertical: 10,
@@ -472,6 +481,7 @@ class _SettingsPageState extends State<SettingsPage> {
             ],
           ),
         ],
+      ),
       ),
     );
   }

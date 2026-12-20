@@ -1,10 +1,16 @@
 import 'package:flutter/material.dart';
 
 class SunbeamColors {
-  // 苹果原生语义色（仅用于状态指示与警示，杜绝大面积黄/棕/粉）
+  // Sharkode 原版暖纸漆黑核心常量 + iOS 原生语义色
+  static const Color paper = Color(0xFFF8F7F3);
+  static const Color ink = Color(0xFF1B1B1B);
+  static const Color lacquer = Color(0xFF0A0A0A);
+  static const Color cancelRed = Color(0xFF61171F);
+  static const Color focusSage = Color(0xFF4F594F);
+
   static const Color onlineGreen = Color(0xFF34C759);
   static const Color warningAmber = Color(0xFFFF9F0A);
-  static const Color dangerRed = Color(0xFFFF3B30);
+  static const Color dangerRed = Color(0xFFCC332E);
 
   // 兼容别名
   static const Color emerald = onlineGreen;
@@ -27,6 +33,8 @@ class SunbeamPalette extends ThemeExtension<SunbeamPalette> {
   final Color border;
   final Color borderLight;
   final Color glassFill;
+  final Color pillFill;
+  final Color pillStroke;
   final bool isDark;
 
   const SunbeamPalette({
@@ -43,40 +51,48 @@ class SunbeamPalette extends ThemeExtension<SunbeamPalette> {
     required this.border,
     required this.borderLight,
     required this.glassFill,
+    required this.pillFill,
+    required this.pillStroke,
     required this.isDark,
   });
 
+  /// Sharkode 原版暖纸 + 漆黑主题（默认）
   static const SunbeamPalette light = SunbeamPalette(
-    bgBase: Color(0xFFF2F2F7),
+    bgBase: Color(0xFFF8F7F3),
     bgSurface: Color(0xFFFFFFFF),
-    bgElevated: Color(0xFFE5E5EA),
-    bgHover: Color(0xFFD1D1D6),
-    textPrimary: Color(0xFF000000),
-    textSecondary: Color(0xFF6C6C70),
-    textTertiary: Color(0xFFAEAEB2),
-    accent: Color(0xFF000000),
+    bgElevated: Color(0xFFEFEEE8),
+    bgHover: Color(0xFFE4E2DA),
+    textPrimary: Color(0xFF1B1B1B),
+    textSecondary: Color(0xFF6E6D68),
+    textTertiary: Color(0xFF9E9C96),
+    accent: Color(0xFF0A0A0A),
     accentForeground: Color(0xFFFFFFFF),
-    accentSoft: Color(0xFFE5E5EA),
-    border: Color(0xFFD1D1D6),
-    borderLight: Color(0xFFE5E5EA),
-    glassFill: Color(0xCCF7F7F7),
+    accentSoft: Color(0xFFEBEAE4),
+    border: Color(0x2E1B1B1B), // #1B1B1B @ 18%
+    borderLight: Color(0x161B1B1B),
+    glassFill: Color(0xE0F8F7F3),
+    pillFill: Color(0x0C000000), // #000 @ ~4.7%
+    pillStroke: Color(0x2E1B1B1B), // #1B1B1B @ 18%
     isDark: false,
   );
 
+  /// 可选深色主题
   static const SunbeamPalette dark = SunbeamPalette(
-    bgBase: Color(0xFF000000),
+    bgBase: Color(0xFF0A0A0C),
     bgSurface: Color(0xFF1C1C1E),
     bgElevated: Color(0xFF2C2C2E),
     bgHover: Color(0xFF3A3A3C),
-    textPrimary: Color(0xFFFFFFFF),
+    textPrimary: Color(0xFFF5F5F7),
     textSecondary: Color(0xFF98989F),
     textTertiary: Color(0xFF636366),
     accent: Color(0xFFFFFFFF),
-    accentForeground: Color(0xFF000000),
+    accentForeground: Color(0xFF0A0A0A),
     accentSoft: Color(0xFF2C2C2E),
     border: Color(0xFF38383A),
     borderLight: Color(0xFF2C2C2E),
-    glassFill: Color(0xCC1C1C1E),
+    glassFill: Color(0xD81C1C1E),
+    pillFill: Color(0x18FFFFFF),
+    pillStroke: Color(0x33FFFFFF),
     isDark: true,
   );
 
@@ -95,6 +111,8 @@ class SunbeamPalette extends ThemeExtension<SunbeamPalette> {
     Color? border,
     Color? borderLight,
     Color? glassFill,
+    Color? pillFill,
+    Color? pillStroke,
     bool? isDark,
   }) {
     return SunbeamPalette(
@@ -111,6 +129,8 @@ class SunbeamPalette extends ThemeExtension<SunbeamPalette> {
       border: border ?? this.border,
       borderLight: borderLight ?? this.borderLight,
       glassFill: glassFill ?? this.glassFill,
+      pillFill: pillFill ?? this.pillFill,
+      pillStroke: pillStroke ?? this.pillStroke,
       isDark: isDark ?? this.isDark,
     );
   }
@@ -133,6 +153,8 @@ class SunbeamPalette extends ThemeExtension<SunbeamPalette> {
       border: Color.lerp(border, other.border, t)!,
       borderLight: Color.lerp(borderLight, other.borderLight, t)!,
       glassFill: Color.lerp(glassFill, other.glassFill, t)!,
+      pillFill: Color.lerp(pillFill, other.pillFill, t)!,
+      pillStroke: Color.lerp(pillStroke, other.pillStroke, t)!,
       isDark: t < 0.5 ? isDark : other.isDark,
     );
   }
