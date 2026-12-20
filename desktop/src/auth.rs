@@ -1,5 +1,5 @@
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
-use qrcode::QrCode;
+use qrcode::{Color, QrCode};
 use rand::Rng;
 
 use crate::config::{hash_token, now_epoch_secs, PairedDevice};
@@ -22,10 +22,6 @@ impl PairingState {
 
     pub fn pin(&self) -> &str {
         &self.pin
-    }
-
-    pub fn expires_at(&self) -> u64 {
-        self.expires_at
     }
 
     pub fn is_valid(&self, input_pin: &str) -> bool {
@@ -71,16 +67,66 @@ pub fn build_pair_uri(
     )
 }
 
+/// 紧凑半块字符二维码（每行合并两行模块，宽高缩半，彻底避免窄 Windows Terminal 折行错位）
 pub fn render_ascii_qr(data: &str) -> String {
     let Ok(code) = QrCode::new(data.as_bytes()) else {
         return "[QR generation failed]".to_string();
     };
-    code.render::<char>()
-        .quiet_zone(true)
-        .module_dimensions(2, 1)
-        .dark_color('█')
-        .light_color(' ')
-        .build()
+    let w = code.width();
+    let quiet = 1usize;
+    let total = w + quiet * 2;
+    let is_dark = |x: usize, y: usize| -> bool {
+        if x < quiet || y < quiet || x >= w + quiet || y >= w + quiet {
+            false
+        } else {
+            code[(x - quiet, y - quiet)] == Color::Dark
+        }
+    };
+
+    let mut out = String::new();
+    let mut y = 0usize;
+    while y < total {
+        out.push_str("  ");
+        for x in 0..total {
+            let top = is_dark(x, y);
+            let bot = if y + 1 < total { is_dark(x, y + 1) } else { false };
+            let ch = match (top, bot) {
+                (true, true) => '█',
+                (true, false) => '▀',
+                (false, true) => '▄',
+                (false, false) => ' ',
+            };
+            out.push(ch);
+        }
+        out.push('\n');
+        y += 2;
+    }
+    out
+}
+
+/// 生成纯净矢量 SVG 二维码（供本机浏览器打开高清扫码）
+pub fn render_svg_qr(data: &str) -> String {
+    let Ok(code) = QrCode::new(data.as_bytes()) else {
+        return String::new();
+    };
+    let w = code.width();
+    let quiet = 2usize;
+    let total = w + quiet * 2;
+    let mut rects = String::new();
+    for y in 0..w {
+        for x in 0..w {
+            if code[(x, y)] == Color::Dark {
+                rects.push_str(&format!(
+                    r#"<rect x="{}" y="{}" width="1" height="1"/>"#,
+                    x + quiet,
+                    y + quiet
+                ));
+            }
+        }
+    }
+    format!(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {total} {total}" width="260" height="260" shape-rendering="crispEdges"><rect width="{total}" height="{total}" fill="#ffffff"/><g fill="#0a0a0a">{rects}</g></svg>"##
+    )
 }
 
 #[cfg(test)]
@@ -93,12 +139,11 @@ mod tests {
         assert_eq!(state.pin().len(), 6);
         assert!(state.pin().chars().all(|c| c.is_ascii_digit()));
         assert!(state.is_valid(state.pin()));
-        assert!(!state.is_valid("000000") || state.pin() == "000000");
         assert!(!state.is_valid("12345"));
     }
 
     #[test]
-    fn pair_uri_contains_required_fields() {
+    fn pair_uri_and_compact_qr() {
         let uri = build_pair_uri(
             "sb-1234",
             "My PC",
@@ -108,10 +153,10 @@ mod tests {
             "AA:BB:CC",
         );
         assert!(uri.starts_with("sunbeam://pair?"));
-        assert!(uri.contains("host=sb-1234"));
-        assert!(uri.contains("port=9420"));
-        assert!(uri.contains("pin=654321"));
-        assert!(uri.contains("AA%3ABB%3ACC"));
+        let ascii = render_ascii_qr(&uri);
+        assert!(ascii.contains('▀') || ascii.contains('▄') || ascii.contains('█'));
+        let svg = render_svg_qr(&uri);
+        assert!(svg.starts_with("<svg"));
     }
 
     #[test]

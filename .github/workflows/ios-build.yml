@@ -16,46 +16,39 @@ concurrency:
 jobs:
   build-ios:
     runs-on: macos-15
-    timeout-minutes: 45
+    timeout-minutes: 30
 
     steps:
       - name: Checkout Sunbeam
         uses: actions/checkout@v4
 
-      - name: Setup Flutter
-        uses: subosito/flutter-action@v2
-        with:
-          flutter-version: "3.47.7"
-          channel: "stable"
-          cache: true
+      - name: Install XcodeGen
+        run: brew install xcodegen
 
-      - name: Generate iOS project if missing
+      - name: Ensure Sunbeam AppIcon (Icon A)
+        run: python3 -B scripts/generate_swift_appicon.py
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Build unsigned native SwiftUI iOS app
         run: |
-          if [ ! -d "ios/Runner.xcodeproj" ]; then
-            rm -f ios/Runner/GeneratedPluginRegistrant.swift
-            flutter create --platforms=ios --org com.sunbeam --project-name sunbeam .
-          fi
-
-      - name: Configure iOS permissions, icon and deployment target
-        run: python3 scripts/configure_ios.py
-
-      - name: Install dependencies
-        run: flutter pub get
-
-      - name: Analyze Dart code
-        run: flutter analyze
-
-      - name: Run Flutter tests
-        run: flutter test
-
-      - name: Build unsigned iOS app
-        run: flutter build ios --release --no-codesign
+          xcodebuild \
+            -project Sunbeam.xcodeproj \
+            -scheme Sunbeam \
+            -sdk iphoneos \
+            -configuration Release \
+            -derivedDataPath build/DerivedData \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
 
       - name: Package unsigned IPA
         run: |
-          rm -rf build/ipa Payload Sunbeam-unsigned.ipa
+          rm -rf Payload Sunbeam-unsigned.ipa
           mkdir -p Payload
-          cp -R build/ios/iphoneos/Runner.app Payload/Runner.app
+          cp -R build/DerivedData/Build/Products/Release-iphoneos/Sunbeam.app Payload/Sunbeam.app
           zip -qry Sunbeam-unsigned.ipa Payload
           ls -lh Sunbeam-unsigned.ipa
 

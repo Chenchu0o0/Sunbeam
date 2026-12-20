@@ -1,0 +1,806 @@
+import AVFoundation
+import SwiftUI
+
+// MARK: - 1:1 窗口选择器 WindowPickerSheet（带搜索框、查看主屏幕、隐私幕布、应用窗口）
+struct WindowPickerSheet: View {
+    @ObservedObject var model: SunbeamModel
+    @Environment(\.dismiss) private var dismiss
+    @State private var query = ""
+
+    private var filtered: [RemoteWindow] {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if q.isEmpty { return model.windows }
+        return model.windows.filter {
+            $0.title.lowercased().contains(q) || $0.processName.lowercased().contains(q)
+        }
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section("快捷操作") {
+                    Button {
+                        UISelectionFeedbackGenerator().selectionChanged()
+                        model.startCapture(SunbeamBinary.primaryDesktop)
+                        dismiss()
+                    } label: {
+                        HStack {
+                            Label("查看主屏幕（全桌面）", systemImage: "desktopcomputer")
+                                .foregroundStyle(Station.ink)
+                            Spacer()
+                            if model.activeTarget == SunbeamBinary.primaryDesktop {
+                                Image(systemName: "checkmark").foregroundStyle(Station.ink)
+                            }
+                        }
+                    }
+
+                    Toggle(isOn: Binding(
+                        get: { model.curtainEnabled },
+                        set: { model.setCurtain($0) }
+                    )) {
+                        Label("隐私幕布", systemImage: "eye.slash")
+                            .foregroundStyle(Station.ink)
+                    }
+                    .tint(Station.online)
+
+                    Button {
+                        model.refreshWindows()
+                    } label: {
+                        Label("刷新窗口列表", systemImage: "arrow.clockwise")
+                            .foregroundStyle(Station.ink)
+                    }
+                }
+
+                Section("应用窗口") {
+                    let apps = filtered.filter { !$0.isDesktop }
+                    if apps.isEmpty {
+                        Text("暂无匹配的应用窗口")
+                            .foregroundStyle(Station.ink.opacity(0.45))
+                    } else {
+                        ForEach(apps) { win in
+                            Button {
+                                UISelectionFeedbackGenerator().selectionChanged()
+                                model.startCapture(win.id)
+                                dismiss()
+                            } label: {
+                                HStack(spacing: 12) {
+                                    Image(systemName: "macwindow")
+                                        .font(.system(size: 20))
+                                        .foregroundStyle(Station.ink.opacity(0.8))
+                                        .frame(width: 28)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(win.title)
+                                            .font(.subheadline.weight(win.id == model.activeTarget ? .semibold : .regular))
+                                            .foregroundStyle(Station.ink)
+                                            .lineLimit(1)
+                                        if !win.processName.isEmpty {
+                                            Text("\(win.processName) · \(win.width)×\(win.height)")
+                                                .font(.caption2)
+                                                .foregroundStyle(Station.ink.opacity(0.5))
+                                        }
+                                    }
+                                    Spacer()
+                                    if win.id == model.activeTarget {
+                                        Image(systemName: "checkmark")
+                                            .font(.footnote.weight(.semibold))
+                                            .foregroundStyle(Station.ink)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            .scrollContentBackground(.hidden)
+            .background(Station.paper)
+            .scrollDismissesKeyboard(.interactively)
+            .searchable(text: $query, prompt: "搜索窗口或应用名")
+            .navigationTitle("选择窗口")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("完成") { dismiss() }.foregroundStyle(Station.ink)
+                }
+            }
+        }
+        .preferredColorScheme(.light)
+        .onAppear { model.refreshWindows() }
+    }
+}
+
+// MARK: - 1:1 设备选择器 DeviceShelfSheet
+struct DeviceShelfSheet: View {
+    @ObservedObject var model: SunbeamModel
+    let onOpenPair: () -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if !model.hosts.isEmpty {
+                    Section("我的电脑") {
+                        ForEach(model.hosts) { host in
+                            let active = model.activeProfile?.hostId == host.hostId
+                            HStack(spacing: 12) {
+                                Circle()
+                                    .fill(active && model.phase == .connected ? Station.online : Station.ink.opacity(0.25))
+                                    .frame(width: 8, height: 8)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    HStack(spacing: 6) {
+                                        Text(host.displayName)
+                                            .font(.subheadline.weight(.semibold))
+                                            .foregroundStyle(Station.ink)
+                                        if active {
+                                            Text("当前")
+                                                .font(.caption2)
+                                                .padding(.horizontal, 6)
+                                                .padding(.vertical, 1)
+                                                .overlay(Capsule().stroke(Station.ink.opacity(0.2), lineWidth: 0.75))
+                                        }
+                                    }
+                                    Text(([host.lanIps.first, host.tailscaleIp.map { "TS \($0)" }].compactMap { $0 }).joined(separator: " · "))
+                                        .font(.caption2)
+                                        .foregroundStyle(Station.ink.opacity(0.5))
+                                }
+                                Spacer()
+                                Button(role: .destructive) {
+                                    model.removeHost(host.hostId)
+                                } label: {
+                                    Image(systemName: "trash")
+                                        .font(.caption)
+                                        .foregroundStyle(Station.danger)
+                                        .frame(width: 30, height: 30)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                            .contentShape(Rectangle())
+                            .onTapGesture {
+                                UISelectionFeedbackGenerator().selectionChanged()
+                                dismiss()
+                                Task { await model.connectHost(host) }
+                            }
+                        }
+                    }
+                }
+
+                Section {
+                    Button {
+                        dismiss()
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: onOpenPair)
+                    } label: {
+                        HStack {
+                            Spacer()
+                            Label("扫描二维码绑定新电脑", systemImage: "qrcode.viewfinder")
+                                .font(.headline)
+                            Spacer()
+                        }
+                    }
+                    .buttonStyle(StationKey(primary: true))
+                    .listRowBackground(Color.clear)
+                    .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
+                }
+            }
+            .scrollContentBackground(.hidden)
+            .background(Station.paper)
+            .navigationTitle("设备")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("完成") { dismiss() }.foregroundStyle(Station.ink)
+                }
+            }
+        }
+        .preferredColorScheme(.light)
+    }
+}
+
+// MARK: - 1:1 指令记录 SentHistorySheet
+struct SentHistorySheet: View {
+    @ObservedObject var model: SunbeamModel
+    @Environment(\.dismiss) private var dismiss
+    @State private var query = ""
+
+    private var items: [SentEntry] {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if q.isEmpty { return model.history }
+        return model.history.filter { $0.text.lowercased().contains(q) }
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if items.isEmpty {
+                    Text("暂无指令记录")
+                        .foregroundStyle(Station.ink.opacity(0.45))
+                } else {
+                    ForEach(items) { item in
+                        Button {
+                            UISelectionFeedbackGenerator().selectionChanged()
+                            model.updateDraft(item.text)
+                            dismiss()
+                        } label: {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(item.text)
+                                    .font(.subheadline)
+                                    .foregroundStyle(Station.ink)
+                                    .lineLimit(3)
+                                Text(item.kind.rawValue)
+                                    .font(.caption2)
+                                    .foregroundStyle(Station.ink.opacity(0.45))
+                            }
+                            .padding(.vertical, 2)
+                        }
+                        .swipeActions {
+                            Button(role: .destructive) {
+                                model.deleteHistory(item.id)
+                            } label: {
+                                Label("删除", systemImage: "trash")
+                            }
+                        }
+                    }
+                }
+            }
+            .scrollContentBackground(.hidden)
+            .background(Station.paper)
+            .scrollDismissesKeyboard(.interactively)
+            .searchable(text: $query, prompt: "搜索已发送或已清除草稿")
+            .navigationTitle("指令记录")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    if !model.history.isEmpty {
+                        Button("清空", role: .destructive) { model.clearHistory() }
+                            .foregroundStyle(Station.danger)
+                    }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("完成") { dismiss() }.foregroundStyle(Station.ink)
+                }
+            }
+        }
+        .preferredColorScheme(.light)
+    }
+}
+
+// MARK: - 1:1 设置 Sheet PhoneSettingsSheet
+struct PhoneSettingsSheet: View {
+    @ObservedObject var model: SunbeamModel
+    @ObservedObject var voice: VoiceEngine
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var barkText = ""
+    @State private var ntfyText = ""
+    @State private var customHostText = ""
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if let profile = model.activeProfile {
+                    Section("画质与控制") {
+                        Picker("画面清晰度", selection: Binding(
+                            get: { profile.quality },
+                            set: { q in
+                                var next = profile
+                                next.quality = q
+                                model.updateProfile(next)
+                                model.startCapture(model.activeTarget, quality: q)
+                            }
+                        )) {
+                            ForEach(VideoQuality.allCases) { q in
+                                Text(q.label).tag(q)
+                            }
+                        }
+                        .pickerStyle(.segmented)
+
+                        Toggle("防止电脑自动息屏", isOn: Binding(
+                            get: { model.keepAwake },
+                            set: { model.setKeepAwake($0) }
+                        ))
+                        .tint(Station.online)
+
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack {
+                                Text("触摸板灵敏度")
+                                Spacer()
+                                Text(String(format: "%.1fx", model.touchpadSensitivity))
+                                    .foregroundStyle(Station.ink.opacity(0.55))
+                            }
+                            Slider(value: $model.touchpadSensitivity, in: 0.8...3.5, step: 0.1)
+                                .tint(Station.ink)
+                        }
+                    }
+
+                    Section("免服务器推送（Bark / ntfy）") {
+                        TextField("Bark Key 或完整 URL", text: $barkText)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                        TextField("ntfy Topic URL（可选）", text: $ntfyText)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                        HStack(spacing: 10) {
+                            Button("保存并下发") {
+                                model.updateNotifyConfig(
+                                    barkUrl: barkText.trimmingCharacters(in: .whitespacesAndNewlines),
+                                    ntfyUrl: ntfyText.trimmingCharacters(in: .whitespacesAndNewlines)
+                                )
+                            }
+                            .buttonStyle(StationKey(primary: true, compact: true))
+
+                            Button("测试推送") {
+                                model.sendNotifyTest()
+                            }
+                            .buttonStyle(StationKey(primary: false, compact: true))
+                        }
+                        if let fb = model.notifyFeedback {
+                            Text(fb).font(.caption).foregroundStyle(Station.ink.opacity(0.6))
+                        }
+                    }
+
+                    Section("主机网络") {
+                        LabeledContent("LAN", value: profile.lanIps.joined(separator: ", "))
+                        LabeledContent("Tailscale", value: profile.tailscaleIp ?? "无")
+                        LabeledContent("端口", value: "\(profile.port)")
+                        Text("指纹：\(profile.fingerprint)")
+                            .font(.system(.caption2, design: .monospaced))
+                            .foregroundStyle(Station.ink.opacity(0.5))
+                        TextField("备用自定义地址（可选）", text: $customHostText)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                        Button("保存地址并重测速") {
+                            var next = profile
+                            let c = customHostText.trimmingCharacters(in: .whitespacesAndNewlines)
+                            next.customHost = c.isEmpty ? nil : c
+                            model.updateProfile(next)
+                            Task { await model.connectHost(next) }
+                        }
+                        .foregroundStyle(Station.ink)
+                    }
+                }
+
+                Section("语音识别") {
+                    Picker("听写语言", selection: $voice.localeId) {
+                        Text("中文 (zh_CN)").tag("zh_CN")
+                        Text("English (en_US)").tag("en_US")
+                    }
+                    .pickerStyle(.segmented)
+                }
+            }
+            .scrollContentBackground(.hidden)
+            .background(Station.paper)
+            .scrollDismissesKeyboard(.interactively)
+            .navigationTitle("设置")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("完成") { dismiss() }.foregroundStyle(Station.ink)
+                }
+            }
+        }
+        .preferredColorScheme(.light)
+        .onAppear {
+            if let p = model.activeProfile {
+                barkText = p.barkUrl ?? ""
+                ntfyText = p.ntfyUrl ?? ""
+                customHostText = p.customHost ?? ""
+            }
+        }
+    }
+}
+
+// MARK: - 1:1 扫码配对与手动/mDNS 指纹核对 PairScannerSheet
+struct PairScannerSheet: View {
+    @ObservedObject var model: SunbeamModel
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var manualMode = false
+    @State private var address = ""
+    @State private var port = "9420"
+    @State private var pin = ""
+    @State private var busy = false
+    @State private var errorMsg: String?
+    @State private var probeResult: HostProbeInfo?
+    @State private var scannedOnce = false
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if manualMode {
+                    List {
+                        if let err = errorMsg {
+                            Text(err).font(.footnote).foregroundStyle(Station.danger)
+                        }
+
+                        if !model.discovered.isEmpty {
+                            Section("附近局域网（mDNS）") {
+                                ForEach(model.discovered) { item in
+                                    Button {
+                                        address = item.address
+                                        port = "\(item.port)"
+                                        startProbe()
+                                    } label: {
+                                        HStack {
+                                            Label(item.name, systemImage: "desktopcomputer")
+                                                .foregroundStyle(Station.ink)
+                                            Spacer()
+                                            Text("\(item.address):\(item.port)")
+                                                .font(.caption)
+                                                .foregroundStyle(Station.ink.opacity(0.5))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Section("手动输入 IP / Tailscale") {
+                            TextField("192.168.1.10 或 100.x.y.z", text: $address)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                            TextField("端口（默认 9420）", text: $port)
+                                .keyboardType(.numberPad)
+                            Button {
+                                startProbe()
+                            } label: {
+                                HStack {
+                                    Spacer()
+                                    if busy { ProgressView().tint(.white) } else { Text("核对指纹并配对") }
+                                    Spacer()
+                                }
+                            }
+                            .buttonStyle(StationKey(primary: true, compact: true))
+                            .disabled(busy || address.trimmingCharacters(in: .whitespaces).isEmpty)
+                            .listRowBackground(Color.clear)
+                        }
+
+                        if let probe = probeResult {
+                            Section("核对电脑端证书指纹与 6 位 PIN") {
+                                Text("\(probe.hostName) (\(probe.hostId))")
+                                    .font(.subheadline.weight(.semibold))
+                                Text(probe.fingerprint)
+                                    .font(.system(.caption2, design: .monospaced))
+                                    .foregroundStyle(Station.ink.opacity(0.7))
+                                TextField("输入电脑上的 6 位 PIN", text: $pin)
+                                    .keyboardType(.numberPad)
+                                Button("信任指纹并完成配对") {
+                                    claimManual(probe)
+                                }
+                                .buttonStyle(StationKey(primary: true, compact: true))
+                                .disabled(busy || pin.trimmingCharacters(in: .whitespaces).count != 6)
+                            }
+                        }
+                    }
+                    .scrollContentBackground(.hidden)
+                    .background(Station.paper)
+                    .scrollDismissesKeyboard(.interactively)
+                } else {
+                    ZStack {
+                        Color.black.ignoresSafeArea()
+                        QRScannerRepresentable { raw in
+                            handleScan(raw)
+                        }
+                        .ignoresSafeArea()
+
+                        RoundedRectangle(cornerRadius: 20, style: .continuous)
+                            .stroke(Color.white, lineWidth: 2)
+                            .frame(width: 220, height: 220)
+
+                        VStack {
+                            Spacer()
+                            if let err = errorMsg {
+                                Text(err)
+                                    .font(.footnote)
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 14)
+                                    .padding(.vertical, 8)
+                                    .background(Station.danger, in: Capsule())
+                                    .padding(.bottom, 8)
+                            }
+                            VStack(spacing: 4) {
+                                Text("在 Windows 上运行 sunbeam-host.exe")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(.white)
+                                Text("扫描终端二维码（或按 q 在浏览器打开高清二维码）")
+                                    .font(.caption)
+                                    .foregroundStyle(.white.opacity(0.75))
+                            }
+                            .padding(14)
+                            .frame(maxWidth: .infinity)
+                            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                            .padding(.horizontal, 20)
+                            .padding(.bottom, 24)
+                        }
+                    }
+                }
+            }
+            .navigationTitle(manualMode ? "手动 / 局域网配对" : "扫描配对码")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("关闭") { dismiss() }
+                        .foregroundStyle(manualMode ? Station.ink : .white)
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button(manualMode ? "扫码" : "手动输入") {
+                        manualMode.toggle()
+                        errorMsg = nil
+                    }
+                    .foregroundStyle(manualMode ? Station.ink : .white)
+                }
+            }
+        }
+        .preferredColorScheme(manualMode ? .light : .dark)
+        .onAppear { model.startMdnsDiscovery() }
+    }
+
+    private func handleScan(_ raw: String) {
+        guard !busy, !scannedOnce else { return }
+        guard let payload = PairingPayload.parse(raw) else {
+            errorMsg = "非有效的 Sunbeam 配对二维码"
+            return
+        }
+        scannedOnce = true
+        busy = true
+        errorMsg = nil
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        Task {
+            do {
+                try await model.pairFromPayload(payload)
+                dismiss()
+            } catch {
+                errorMsg = "配对失败：\(error.localizedDescription)"
+                scannedOnce = false
+            }
+            busy = false
+        }
+    }
+
+    private func startProbe() {
+        let addr = address.trimmingCharacters(in: .whitespacesAndNewlines)
+        let p = Int(port) ?? 9420
+        busy = true
+        errorMsg = nil
+        Task {
+            do {
+                probeResult = try await model.probeHost(address: addr, port: p)
+            } catch {
+                errorMsg = "无法连接主机：\(error.localizedDescription)"
+            }
+            busy = false
+        }
+    }
+
+    private func claimManual(_ probe: HostProbeInfo) {
+        let addr = address.trimmingCharacters(in: .whitespacesAndNewlines)
+        let p = Int(port) ?? 9420
+        busy = true
+        errorMsg = nil
+        Task {
+            do {
+                let profile = try await model.claimPairing(
+                    address: addr,
+                    port: p,
+                    pin: pin,
+                    expectedFingerprint: probe.fingerprint
+                )
+                await model.connectHost(profile)
+                dismiss()
+            } catch {
+                errorMsg = "配对失败：\(error.localizedDescription)"
+            }
+            busy = false
+        }
+    }
+}
+
+/// 原生 AVFoundation 二维码扫描视图
+struct QRScannerRepresentable: UIViewControllerRepresentable {
+    let onDetect: (String) -> Void
+
+    func makeUIViewController(context: Context) -> QRScannerViewController {
+        let vc = QRScannerViewController()
+        vc.onDetect = onDetect
+        return vc
+    }
+
+    func updateUIViewController(_ uiViewController: QRScannerViewController, context: Context) {}
+}
+
+final class QRScannerViewController: UIViewController, AVCaptureMetadataOutputObjectsDelegate {
+    var onDetect: ((String) -> Void)?
+    private let session = AVCaptureSession()
+    private var previewLayer: AVCaptureVideoPreviewLayer?
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .black
+        guard let device = AVCaptureDevice.default(for: .video),
+              let input = try? AVCaptureDeviceInput(device: device),
+              session.canAddInput(input) else { return }
+        session.addInput(input)
+        let output = AVCaptureMetadataOutput()
+        guard session.canAddOutput(output) else { return }
+        session.addOutput(output)
+        output.setMetadataObjectsDelegate(self, queue: .main)
+        output.metadataObjectTypes = [.qr]
+
+        let layer = AVCaptureVideoPreviewLayer(session: session)
+        layer.videoGravity = .resizeAspectFill
+        layer.frame = view.bounds
+        view.layer.addSublayer(layer)
+        previewLayer = layer
+
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            self?.session.startRunning()
+        }
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        previewLayer?.frame = view.bounds
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            self?.session.stopRunning()
+        }
+    }
+
+    func metadataOutput(
+        _ output: AVCaptureMetadataOutput,
+        didOutput metadataObjects: [AVMetadataObject],
+        from connection: AVCaptureConnection
+    ) {
+        if let obj = metadataObjects.first as? AVMetadataMachineReadableCodeObject,
+           let val = obj.stringValue {
+            onDetect?(val)
+        }
+    }
+}
+
+// MARK: - 原生 ConPTY 终端 Sheet
+struct TerminalSheet: View {
+    @ObservedObject var model: SunbeamModel
+    @Environment(\.dismiss) private var dismiss
+    @State private var selectedId: UInt32?
+    @State private var cmdText = ""
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 0) {
+                // 标签栏
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(model.ptySessions) { s in
+                            let active = selectedId == s.id
+                            HStack(spacing: 6) {
+                                Text(s.title)
+                                    .font(.caption.weight(.medium))
+                                Button {
+                                    model.closePty(s.id)
+                                    if selectedId == s.id { selectedId = nil }
+                                } label: {
+                                    Image(systemName: "xmark").font(.system(size: 10))
+                                }
+                            }
+                            .foregroundStyle(active ? .white : Station.ink)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .background(active ? Station.lacquer : Color.black.opacity(0.06), in: Capsule())
+                            .onTapGesture {
+                                selectedId = s.id
+                                model.subscribePty(s.id)
+                            }
+                        }
+                        Button {
+                            model.createPty()
+                        } label: {
+                            Image(systemName: "plus")
+                                .font(.caption.weight(.bold))
+                                .foregroundStyle(Station.ink)
+                                .frame(width: 28, height: 28)
+                                .background(Color.black.opacity(0.06), in: Circle())
+                        }
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                }
+                .background(Station.paper)
+
+                // 终端输出区
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        let out = selectedId.flatMap { model.ptyBuffers[$0] } ?? "点击上方 + 新建 PowerShell 终端…"
+                        Text(out)
+                            .font(.system(size: 12, design: .monospaced))
+                            .foregroundStyle(.white)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(12)
+                            .id("bottom")
+                    }
+                    .background(Color.black)
+                    .scrollDismissesKeyboard(.interactively)
+                    .onChange(of: selectedId.flatMap { model.ptyBuffers[$0]?.count } ?? 0) {
+                        proxy.scrollTo("bottom", anchor: .bottom)
+                    }
+                }
+
+                // 快捷控制键 + 输入行
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ptyKey("Esc", "\u{1B}")
+                        ptyKey("Tab", "\t")
+                        ptyKey("Ctrl+C", "\u{03}")
+                        ptyKey("↑", "\u{1B}[A")
+                        ptyKey("↓", "\u{1B}[B")
+                        ptyKey("Clear", "clear\r")
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                }
+                .background(Station.paper)
+
+                HStack(spacing: 8) {
+                    TextField("输入终端命令…", text: $cmdText)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .submitLabel(.send)
+                        .onSubmit(sendCmd)
+                        .padding(.horizontal, 12)
+                        .frame(height: 38)
+                        .background(Color.white, in: Capsule())
+                        .overlay(Capsule().stroke(Station.ink.opacity(0.18), lineWidth: 0.75))
+
+                    Button(action: sendCmd) {
+                        Image(systemName: "arrow.up")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .frame(width: 34, height: 34)
+                            .background(Station.lacquer, in: Circle())
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.bottom, 10)
+                .background(Station.paper)
+            }
+            .navigationTitle("原生终端")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("完成") { dismiss() }.foregroundStyle(Station.ink)
+                }
+            }
+        }
+        .preferredColorScheme(.light)
+        .onAppear {
+            if selectedId == nil, let first = model.ptySessions.first {
+                selectedId = first.id
+                model.subscribePty(first.id)
+            }
+        }
+        .onChange(of: model.ptySessions.count) {
+            if selectedId == nil, let first = model.ptySessions.first {
+                selectedId = first.id
+                model.subscribePty(first.id)
+            }
+        }
+    }
+
+    private func ptyKey(_ label: String, _ seq: String) -> some View {
+        Button {
+            if let id = selectedId { model.sendPtyInput(id, text: seq) }
+        } label: {
+            Text(label)
+                .font(.caption.weight(.medium))
+                .foregroundStyle(Station.ink)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(Color.black.opacity(0.07), in: RoundedRectangle(cornerRadius: 7))
+        }
+    }
+
+    private func sendCmd() {
+        guard let id = selectedId, !cmdText.isEmpty else { return }
+        model.sendPtyInput(id, text: cmdText + "\r")
+        cmdText = ""
+    }
+}

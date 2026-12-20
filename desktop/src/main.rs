@@ -1,6 +1,7 @@
 mod auth;
 mod capture;
 mod config;
+mod curtain;
 mod discovery;
 mod input;
 mod notifier;
@@ -17,14 +18,15 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::watch;
 
-use crate::auth::{build_pair_uri, render_ascii_qr, PairingState};
+use crate::auth::{build_pair_uri, render_ascii_qr, render_svg_qr, PairingState};
 use crate::config::HostConfig;
+use crate::curtain::CurtainState;
 use crate::discovery::{detect_host_addresses, MdnsAdvertiser};
 use crate::input::is_process_elevated;
 use crate::notifier::Notifier;
 use crate::power::KeepAwakeGuard;
 use crate::pty::PtyManager;
-use crate::server::{build_router, AppState};
+use crate::server::{build_router, render_pair_html, AppState};
 
 #[derive(Parser, Debug)]
 #[command(name = "sunbeam-host", about = "Sunbeam（晴束）Windows 无服务器桌面伴侣")]
@@ -44,6 +46,7 @@ struct Cli {
 
 #[tokio::main]
 async fn main() {
+    #[allow(deprecated)]
     let _ = rustls::crypto::ring::default_provider().install_default();
     tracing_subscriber::fmt()
         .with_env_filter(
@@ -82,6 +85,7 @@ async fn main() {
         pairing: pairing.clone(),
         addresses: Arc::new(Mutex::new(addrs.clone())),
         power: Arc::new(KeepAwakeGuard::new(keep_awake_init)),
+        curtain: Arc::new(CurtainState::new()),
         pty: PtyManager::new(),
         notifier: Notifier::new(),
         paused: Arc::new(AtomicBool::new(false)),
@@ -135,16 +139,45 @@ async fn main() {
     println!("------------------------------------------------------------");
     println!("{}", render_ascii_qr(&pair_uri));
     println!("  配对链接 : {pair_uri}");
-    println!("  快捷键   : 输入 p 回车暂停/恢复远程 | r 刷新PIN | x 吊销全部设备");
+    println!("  快捷键   : q 浏览器打开高清二维码 | p 暂停/恢复 | r 刷新PIN | x 吊销设备");
     println!("============================================================");
 
-    // 简易控制台交互命令（暂停/恢复、刷新 PIN、吊销所有设备）
+    // 简易控制台交互命令（打开高清二维码页、暂停/恢复、刷新 PIN、吊销所有设备）
     let cmd_state = state.clone();
     std::thread::spawn(move || {
         use std::io::{self, BufRead};
         let stdin = io::stdin();
         for line in stdin.lock().lines().map_while(Result::ok) {
             match line.trim().to_ascii_lowercase().as_str() {
+                "q" => {
+                    let cfg = cmd_state.config.lock().unwrap().clone();
+                    let cur_addrs = cmd_state.addresses.lock().unwrap().clone();
+                    let cur_pin = cmd_state.pairing.lock().unwrap().pin().to_string();
+                    let uri = build_pair_uri(
+                        &cfg.host_id,
+                        &cfg.host_name,
+                        &cur_addrs.all_ips(),
+                        cfg.port,
+                        &cur_pin,
+                        &cfg.cert_fingerprint,
+                    );
+                    let html = render_pair_html(
+                        &cfg.host_name,
+                        &cur_pin,
+                        &cfg.cert_fingerprint,
+                        &cur_addrs.all_ips(),
+                        cfg.port,
+                        &render_svg_qr(&uri),
+                    );
+                    let path = std::env::temp_dir().join("sunbeam-pair.html");
+                    if std::fs::write(&path, html).is_ok() {
+                        #[cfg(windows)]
+                        let _ = std::process::Command::new("cmd")
+                            .args(["/C", "start", "", &path.to_string_lossy()])
+                            .spawn();
+                        println!("[Sunbeam] 已在浏览器打开高清配对二维码: {}", path.display());
+                    }
+                }
                 "p" => {
                     let prev = cmd_state.paused.load(Ordering::Relaxed);
                     let next = !prev;

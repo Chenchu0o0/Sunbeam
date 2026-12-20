@@ -155,6 +155,10 @@ pub enum ClientMessage {
     PowerKeepAwake {
         enabled: bool,
     },
+    #[serde(rename = "curtain.set")]
+    CurtainSet {
+        enabled: bool,
+    },
     #[serde(rename = "notify.config")]
     NotifyConfig {
         bark_url: Option<String>,

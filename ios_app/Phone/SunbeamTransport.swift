@@ -1,0 +1,711 @@
+import CryptoKit
+import Foundation
+import Network
+import Security
+import UIKit
+
+/// 自签 TLS SHA-256 指纹校验委托（零外部依赖，与 Rust 端完全一致）
+final class PinnedTLSDelegate: NSObject, URLSessionDelegate {
+    let expectedFingerprint: String?
+    var capturedFingerprint: String?
+
+    init(expectedFingerprint: String?) {
+        self.expectedFingerprint = expectedFingerprint?.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+    }
+
+    static func sha256Hex(of der: Data) -> String {
+        let digest = SHA256.hash(data: der)
+        return digest.map { String(format: "%02X", $0) }.joined(separator: ":")
+    }
+
+    func urlSession(
+        _ session: URLSession,
+        didReceive challenge: URLAuthenticationChallenge,
+        completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void
+    ) {
+        guard challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust,
+              let trust = challenge.protectionSpace.serverTrust,
+              let chain = SecTrustCopyCertificateChain(trust) as? [SecCertificate],
+              let leaf = chain.first else {
+            completionHandler(.cancelAuthenticationChallenge, nil)
+            return
+        }
+        let der = SecCertificateCopyData(leaf) as Data
+        let fp = Self.sha256Hex(of: der)
+        capturedFingerprint = fp
+
+        if let expected = expectedFingerprint {
+            if fp == expected {
+                completionHandler(.useCredential, URLCredential(trust: trust))
+            } else {
+                completionHandler(.cancelAuthenticationChallenge, nil)
+            }
+        } else {
+            // 仅在非扫码初次探测指纹（probeHost）时放行并回传指纹供用户弹窗核对
+            completionHandler(.useCredential, URLCredential(trust: trust))
+        }
+    }
+}
+
+/// iOS Keychain 轻量安全存储
+enum SunbeamKeychain {
+    static func read(_ key: String) -> Data? {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: "com.sunbeam.app",
+            kSecAttrAccount as String: key,
+            kSecReturnData as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne,
+        ]
+        var out: AnyObject?
+        let status = SecItemCopyMatching(query as CFDictionary, &out)
+        return status == errSecSuccess ? out as? Data : nil
+    }
+
+    static func write(_ key: String, data: Data) {
+        delete(key)
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: "com.sunbeam.app",
+            kSecAttrAccount as String: key,
+            kSecValueData as String: data,
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
+        ]
+        SecItemAdd(query as CFDictionary, nil)
+    }
+
+    static func delete(_ key: String) {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: "com.sunbeam.app",
+            kSecAttrAccount as String: key,
+        ]
+        SecItemDelete(query as CFDictionary)
+    }
+}
+
+struct HostProbeInfo {
+    let hostId: String
+    let hostName: String
+    let fingerprint: String
+    let lanIps: [String]
+    let tailscaleIp: String?
+    let port: Int
+}
+
+enum ConnectionPhase: Equatable {
+    case disconnected
+    case connecting
+    case connected
+    case reconnecting
+    case failed(String)
+}
+
+/// 核心状态与直连引擎（mDNS 发现 + Smart Dial LAN/Tailscale 优选 + WSS 多路复用 + ConPTY + Bark/ntfy）
+@MainActor
+final class SunbeamModel: ObservableObject {
+    @Published var hosts: [HostProfile] = []
+    @Published var discovered: [DiscoveredHost] = []
+    @Published var activeProfile: HostProfile?
+    @Published var activeRoute: RouteKind?
+    @Published var phase: ConnectionPhase = .disconnected
+    @Published var rttMs: Int?
+    @Published var keepAwake: Bool = true
+    @Published var paused: Bool = false
+    @Published var curtainEnabled: Bool = false
+    @Published var notifyFeedback: String?
+
+    @Published var windows: [RemoteWindow] = []
+    @Published var activeTarget: String = SunbeamBinary.primaryDesktop
+    @Published var latestFrame: UIImage?
+    @Published var cursorNorm: CGPoint?
+
+    @Published var ptySessions: [RemotePtySession] = []
+    @Published var ptyBuffers: [UInt32: String] = [:]
+
+    @Published var history: [SentEntry] = []
+    @Published var draftText: String = ""
+    @Published var submitEnter: Bool = true
+    @Published var touchpadSensitivity: Double = 1.8
+
+    private var wsSession: URLSession?
+    private var wsTask: URLSessionWebSocketTask?
+    private var pingTimer: Timer?
+    private var reconnectTask: Task<Void, Never>?
+    private var reconnectAttempt = 0
+    private var manualDisconnect = false
+    private var mdnsBrowser: NWBrowser?
+
+    private let hostsKey = "sunbeam.v2.hosts"
+    private let lastHostKey = "sunbeam.v2.last_host"
+    private let historyKey = "sunbeam.v2.history"
+    private let draftKey = "sunbeam.v2.active_draft"
+    private let deviceIdKey = "sunbeam.v2.device_id"
+    private var deviceId: String = ""
+
+    init() {
+        loadPersistedState()
+        startMdnsDiscovery()
+        if let profile = activeProfile {
+            Task { await connectHost(profile) }
+        }
+    }
+
+    private func loadPersistedState() {
+        if let d = SunbeamKeychain.read(deviceIdKey), let s = String(data: d, encoding: .utf8), !s.isEmpty {
+            deviceId = s
+        } else {
+            deviceId = "ios-\(UUID().uuidString.prefix(12))"
+            if let d = deviceId.data(using: .utf8) { SunbeamKeychain.write(deviceIdKey, data: d) }
+        }
+
+        if let data = SunbeamKeychain.read(hostsKey),
+           let decoded = try? JSONDecoder().decode([HostProfile].self, from: data) {
+            hosts = decoded
+        }
+        if let lastData = SunbeamKeychain.read(lastHostKey),
+           let lastId = String(data: lastData, encoding: .utf8) {
+            activeProfile = hosts.first { $0.hostId == lastId }
+        }
+        if let hData = UserDefaults.standard.data(forKey: historyKey),
+           let decoded = try? JSONDecoder().decode([SentEntry].self, from: hData) {
+            history = decoded
+        }
+        draftText = UserDefaults.standard.string(forKey: draftKey) ?? ""
+    }
+
+    private func saveHosts() {
+        if let data = try? JSONEncoder().encode(hosts) {
+            SunbeamKeychain.write(hostsKey, data: data)
+        }
+        if let id = activeProfile?.hostId, let d = id.data(using: .utf8) {
+            SunbeamKeychain.write(lastHostKey, data: d)
+        } else {
+            SunbeamKeychain.delete(lastHostKey)
+        }
+    }
+
+    func updateDraft(_ text: String) {
+        draftText = text
+        UserDefaults.standard.set(text, forKey: draftKey)
+    }
+
+    func recordHistory(_ text: String, kind: SentEntry.Kind) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        if history.first?.text == trimmed && history.first?.kind == kind { return }
+        history.insert(SentEntry(id: UUID().uuidString, text: trimmed, kind: kind, createdAt: Date()), at: 0)
+        if history.count > 120 { history = Array(history.prefix(120)) }
+        if let data = try? JSONEncoder().encode(history) {
+            UserDefaults.standard.set(data, forKey: historyKey)
+        }
+    }
+
+    func deleteHistory(_ id: String) {
+        history.removeAll { $0.id == id }
+        if let data = try? JSONEncoder().encode(history) {
+            UserDefaults.standard.set(data, forKey: historyKey)
+        }
+    }
+
+    func clearHistory() {
+        history.removeAll()
+        UserDefaults.standard.removeObject(forKey: historyKey)
+    }
+
+    // MARK: - mDNS 局域网发现
+    func startMdnsDiscovery() {
+        mdnsBrowser?.cancel()
+        let params = NWParameters()
+        params.includePeerToPeer = true
+        let browser = NWBrowser(for: .bonjour(type: "_sunbeam._tcp", domain: nil), using: params)
+        browser.browseResultsChangedHandler = { [weak self] results, _ in
+            Task { @MainActor in
+                self?.handleMdnsResults(results)
+            }
+        }
+        browser.start(queue: .global(qos: .utility))
+        mdnsBrowser = browser
+    }
+
+    private func handleMdnsResults(_ results: Set<NWBrowser.Result>) {
+        for result in results {
+            guard case let .service(name, _, _, _) = result.endpoint else { continue }
+            var hostId = name
+            var displayName = name
+            var version = "0.1.0"
+            var port = 9420
+            if case let .bonjour(txt) = result.metadata {
+                if let v = txt["host_id"] { hostId = v }
+                if let v = txt["name"] { displayName = v }
+                if let v = txt["ver"] { version = v }
+                if let v = txt["port"], let p = Int(v) { port = p }
+            }
+            // 解析 Bonjour Endpoint 到具体 IP
+            let conn = NWConnection(to: result.endpoint, using: .tcp)
+            conn.stateUpdateHandler = { [weak self] state in
+                if case .ready = state,
+                   let path = conn.currentPath,
+                   let remote = path.remoteEndpoint,
+                   case let .hostPort(host, p) = remote {
+                    let rawHost = "\(host)"
+                    let cleanIp = rawHost.components(separatedBy: "%").first ?? rawHost
+                    let resolvedPort = Int(p.rawValue)
+                    conn.cancel()
+                    Task { @MainActor in
+                        let item = DiscoveredHost(
+                            hostId: hostId,
+                            name: displayName,
+                            address: cleanIp,
+                            port: resolvedPort > 0 ? resolvedPort : port,
+                            version: version
+                        )
+                        if let idx = self?.discovered.firstIndex(where: { $0.hostId == hostId }) {
+                            self?.discovered[idx] = item
+                        } else {
+                            self?.discovered.append(item)
+                        }
+                    }
+                } else if case .failed = state {
+                    conn.cancel()
+                }
+            }
+            conn.start(queue: .global(qos: .utility))
+        }
+    }
+
+    // MARK: - 配对与指纹探测
+    func probeHost(address: String, port: Int) async throws -> HostProbeInfo {
+        guard let url = URL(string: "https://\(address):\(port)/api/info") else {
+            throw URLError(.badURL)
+        }
+        let delegate = PinnedTLSDelegate(expectedFingerprint: nil)
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.timeoutIntervalForRequest = 5
+        let session = URLSession(configuration: cfg, delegate: delegate, delegateQueue: nil)
+        defer { session.invalidateAndCancel() }
+
+        let (data, resp) = try await session.data(from: url)
+        guard let http = resp as? HTTPURLResponse, http.statusCode == 200 else {
+            throw URLError(.badServerResponse)
+        }
+        guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw URLError(.cannotParseResponse)
+        }
+        let fp = delegate.capturedFingerprint ?? (json["fingerprint"] as? String) ?? ""
+        guard !fp.isEmpty else { throw URLError(.serverCertificateUntrusted) }
+        return HostProbeInfo(
+            hostId: json["host_id"] as? String ?? "",
+            hostName: json["host_name"] as? String ?? address,
+            fingerprint: fp,
+            lanIps: json["lan_ips"] as? [String] ?? [],
+            tailscaleIp: json["tailscale_ip"] as? String,
+            port: json["port"] as? Int ?? port
+        )
+    }
+
+    func pairFromPayload(_ payload: PairingPayload) async throws {
+        var reachable: String?
+        for ip in payload.ips {
+            if await measureRtt(address: ip, port: payload.port, fingerprint: payload.fingerprint) != nil {
+                reachable = ip
+                break
+            }
+        }
+        let targetIp = reachable ?? payload.ips[0]
+        let profile = try await claimPairing(
+            address: targetIp,
+            port: payload.port,
+            pin: payload.pin,
+            expectedFingerprint: payload.fingerprint
+        )
+        await connectHost(profile)
+    }
+
+    func claimPairing(address: String, port: Int, pin: String, expectedFingerprint: String) async throws -> HostProfile {
+        guard let url = URL(string: "https://\(address):\(port)/pair/claim") else {
+            throw URLError(.badURL)
+        }
+        let delegate = PinnedTLSDelegate(expectedFingerprint: expectedFingerprint)
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.timeoutIntervalForRequest = 8
+        let session = URLSession(configuration: cfg, delegate: delegate, delegateQueue: nil)
+        defer { session.invalidateAndCancel() }
+
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try JSONSerialization.data(withJSONObject: [
+            "pin": pin.trimmingCharacters(in: .whitespacesAndNewlines),
+            "device_id": deviceId,
+            "device_name": UIDevice.current.name,
+        ])
+
+        let (data, resp) = try await session.data(for: req)
+        guard let http = resp as? HTTPURLResponse,
+              let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw URLError(.badServerResponse)
+        }
+        guard http.statusCode == 200, (json["ok"] as? Bool) == true else {
+            let msg = json["message"] as? String ?? "配对失败"
+            throw NSError(domain: "Sunbeam", code: http.statusCode, userInfo: [NSLocalizedDescriptionKey: msg])
+        }
+
+        var lanIps = json["lan_ips"] as? [String] ?? []
+        if !isTailscaleIP(address) && !lanIps.contains(address) {
+            lanIps.insert(address, at: 0)
+        }
+        let tsIp = (json["tailscale_ip"] as? String) ?? (isTailscaleIP(address) ? address : nil)
+
+        let profile = HostProfile(
+            hostId: json["host_id"] as? String ?? UUID().uuidString,
+            name: json["host_name"] as? String ?? address,
+            alias: nil,
+            fingerprint: (json["fingerprint"] as? String ?? expectedFingerprint).uppercased(),
+            token: json["token"] as? String ?? "",
+            lanIps: lanIps,
+            tailscaleIp: tsIp,
+            customHost: nil,
+            port: json["port"] as? Int ?? port,
+            quality: .balanced,
+            keepAwake: true,
+            barkUrl: nil,
+            ntfyUrl: nil,
+            idleSecs: 8
+        )
+        hosts.removeAll { $0.hostId == profile.hostId }
+        hosts.append(profile)
+        activeProfile = profile
+        saveHosts()
+        return profile
+    }
+
+    private func measureRtt(address: String, port: Int, fingerprint: String) async -> Int? {
+        guard let url = URL(string: "https://\(address):\(port)/api/health") else { return nil }
+        let delegate = PinnedTLSDelegate(expectedFingerprint: fingerprint)
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.timeoutIntervalForRequest = 1.5
+        let session = URLSession(configuration: cfg, delegate: delegate, delegateQueue: nil)
+        defer { session.invalidateAndCancel() }
+        let start = Date()
+        do {
+            let (_, resp) = try await session.data(from: url)
+            if let http = resp as? HTTPURLResponse, http.statusCode == 200 {
+                return Int(Date().timeIntervalSince(start) * 1000)
+            }
+        } catch {}
+        return nil
+    }
+
+    // MARK: - Smart Dial + WSS 多路复用
+    func connectHost(_ profile: HostProfile) async {
+        disconnect(manual: true)
+        manualDisconnect = false
+        activeProfile = profile
+        keepAwake = profile.keepAwake
+        saveHosts()
+        phase = .connecting
+        reconnectAttempt = 0
+
+        let candidates = profile.candidates
+        guard !candidates.isEmpty else {
+            phase = .failed("没有可用的主机地址")
+            return
+        }
+
+        // 并发测速选择最低 RTT 端点（LAN 优先，外出自动落至 Tailscale）
+        var best: (HostEndpoint, Int)?
+        await withTaskGroup(of: (HostEndpoint, Int?).self) { group in
+            for ep in candidates {
+                group.addTask {
+                    let rtt = await self.measureRtt(address: ep.address, port: ep.port, fingerprint: profile.fingerprint)
+                    return (ep, rtt)
+                }
+            }
+            for await (ep, rtt) in group {
+                if let rtt {
+                    if best == nil || rtt < best!.1 {
+                        best = (ep, rtt)
+                    }
+                }
+            }
+        }
+
+        let chosen = best?.0 ?? candidates[0]
+        activeRoute = chosen.kind
+        rttMs = best?.1
+        openWebSocket(profile: profile, endpoint: chosen)
+    }
+
+    private func openWebSocket(profile: HostProfile, endpoint: HostEndpoint) {
+        guard let url = endpoint.wssURL else {
+            phase = .failed("无效的 WebSocket 地址")
+            return
+        }
+        let delegate = PinnedTLSDelegate(expectedFingerprint: profile.fingerprint)
+        let session = URLSession(configuration: .ephemeral, delegate: delegate, delegateQueue: nil)
+        wsSession = session
+        let task = session.webSocketTask(with: url)
+        wsTask = task
+        task.resume()
+
+        sendJSON([
+            "type": "auth",
+            "token": profile.token,
+            "device_name": UIDevice.current.name,
+        ])
+        receiveLoop(task: task, profile: profile, endpoint: endpoint)
+    }
+
+    private func receiveLoop(task: URLSessionWebSocketTask, profile: HostProfile, endpoint: HostEndpoint) {
+        task.receive { [weak self] result in
+            Task { @MainActor in
+                guard let self, self.wsTask === task else { return }
+                switch result {
+                case .success(let message):
+                    switch message {
+                    case .data(let data):
+                        self.handleBinaryFrame(data)
+                    case .string(let text):
+                        self.handleTextFrame(text)
+                    @unknown default:
+                        break
+                    }
+                    self.receiveLoop(task: task, profile: profile, endpoint: endpoint)
+                case .failure(let err):
+                    self.handleSocketLost(reason: err.localizedDescription, profile: profile, endpoint: endpoint)
+                }
+            }
+        }
+    }
+
+    private func handleBinaryFrame(_ data: Data) {
+        guard let (type, sid, payload) = SunbeamBinary.decode(data) else { return }
+        if type == SunbeamBinary.video {
+            if let img = UIImage(data: payload) {
+                latestFrame = img
+            }
+        } else if type == SunbeamBinary.ptyOut {
+            let chunk = String(decoding: payload, as: UTF8.self)
+            var current = ptyBuffers[sid] ?? ""
+            current.append(chunk)
+            if current.count > 40_000 {
+                current = String(current.suffix(32_000))
+            }
+            ptyBuffers[sid] = current
+        }
+    }
+
+    private func handleTextFrame(_ text: String) {
+        guard let data = text.data(using: .utf8),
+              let map = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let type = map["type"] as? String else { return }
+
+        switch type {
+        case "auth.ok":
+            phase = .connected
+            reconnectAttempt = 0
+            keepAwake = map["keep_awake"] as? Bool ?? keepAwake
+            paused = map["paused"] as? Bool ?? false
+            startPingTimer()
+            startCapture(activeTarget, quality: activeProfile?.quality ?? .balanced)
+        case "auth.error":
+            manualDisconnect = true
+            phase = .failed(map["message"] as? String ?? "认证失败，请重新配对")
+            stopPingTimer()
+        case "window.list.result":
+            if let arr = map["windows"],
+               let raw = try? JSONSerialization.data(withJSONObject: arr),
+               let decoded = try? JSONDecoder().decode([RemoteWindow].self, from: raw) {
+                windows = decoded
+            }
+        case "pty.list.result":
+            if let arr = map["sessions"],
+               let raw = try? JSONSerialization.data(withJSONObject: arr),
+               let decoded = try? JSONDecoder().decode([RemotePtySession].self, from: raw) {
+                ptySessions = decoded
+            }
+        case "pty.created":
+            if let obj = map["session"],
+               let raw = try? JSONSerialization.data(withJSONObject: obj),
+               let decoded = try? JSONDecoder().decode(RemotePtySession.self, from: raw) {
+                ptySessions.append(decoded)
+            }
+        case "pty.closed":
+            if let id = map["id"] as? UInt32 {
+                ptySessions.removeAll { $0.id == id }
+                ptyBuffers.removeValue(forKey: id)
+            }
+        case "cursor.pos":
+            if let nx = map["nx"] as? Double, let ny = map["ny"] as? Double {
+                cursorNorm = CGPoint(x: nx, y: ny)
+            }
+        case "host.status":
+            keepAwake = map["keep_awake"] as? Bool ?? keepAwake
+            paused = map["paused"] as? Bool ?? paused
+        case "notify.result":
+            notifyFeedback = map["message"] as? String
+        case "pong":
+            if let ts = map["ts"] as? Int64 {
+                let now = Int64(Date().timeIntervalSince1970 * 1000)
+                rttMs = max(0, min(9999, Int(now - ts)))
+            }
+        default:
+            break
+        }
+    }
+
+    private func handleSocketLost(reason: String, profile: HostProfile, endpoint: HostEndpoint) {
+        stopPingTimer()
+        wsTask = nil
+        wsSession?.invalidateAndCancel()
+        wsSession = nil
+        guard !manualDisconnect else { return }
+
+        phase = .reconnecting
+        let delays = [1, 2, 4, 8]
+        let sec = delays[min(reconnectAttempt, delays.count - 1)]
+        reconnectAttempt += 1
+        reconnectTask?.cancel()
+        reconnectTask = Task {
+            try? await Task.sleep(nanoseconds: UInt64(sec) * 1_000_000_000)
+            guard !Task.isCancelled, !self.manualDisconnect else { return }
+            self.openWebSocket(profile: profile, endpoint: endpoint)
+        }
+    }
+
+    private func startPingTimer() {
+        stopPingTimer()
+        pingTimer = Timer.scheduledTimer(withTimeInterval: 3.0, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                self?.sendJSON(["type": "ping", "ts": Int64(Date().timeIntervalSince1970 * 1000)])
+            }
+        }
+    }
+
+    private func stopPingTimer() {
+        pingTimer?.invalidate()
+        pingTimer = nil
+    }
+
+    func disconnect(manual: Bool) {
+        manualDisconnect = manual
+        stopPingTimer()
+        reconnectTask?.cancel()
+        wsTask?.cancel(with: .goingAway, reason: nil)
+        wsTask = nil
+        wsSession?.invalidateAndCancel()
+        wsSession = nil
+        if manual {
+            phase = .disconnected
+            latestFrame = nil
+        }
+    }
+
+    func sendJSON(_ dict: [String: Any]) {
+        guard let wsTask,
+              let data = try? JSONSerialization.data(withJSONObject: dict),
+              let str = String(data: data, encoding: .utf8) else { return }
+        wsTask.send(.string(str)) { _ in }
+    }
+
+    // MARK: - 远程操控指令
+    func refreshWindows() { sendJSON(["type": "window.list"]) }
+
+    func startCapture(_ target: String, quality: VideoQuality? = nil) {
+        activeTarget = target
+        let q = quality ?? activeProfile?.quality ?? .balanced
+        sendJSON(["type": "capture.start", "target": target, "quality": q.rawValue])
+    }
+
+    func sendMouse(
+        kind: String,
+        nx: Double? = nil,
+        ny: Double? = nil,
+        dx: Double? = nil,
+        dy: Double? = nil,
+        button: String? = nil,
+        delta: Int? = nil
+    ) {
+        var msg: [String: Any] = ["type": "input.mouse", "kind": kind, "target": activeTarget]
+        if let nx { msg["nx"] = nx }
+        if let ny { msg["ny"] = ny }
+        if let dx { msg["dx"] = dx }
+        if let dy { msg["dy"] = dy }
+        if let button { msg["button"] = button }
+        if let delta { msg["delta"] = delta }
+        sendJSON(msg)
+    }
+
+    func sendKey(vk: Int, modifiers: [String] = []) {
+        sendJSON(["type": "input.key", "target": activeTarget, "vk": vk, "modifiers": modifiers])
+    }
+
+    func sendText(_ text: String, submitEnter: Bool) {
+        sendJSON(["type": "input.text", "target": activeTarget, "text": text, "submit_enter": submitEnter])
+    }
+
+    func createPty(shell: String = "powershell.exe") {
+        sendJSON(["type": "pty.create", "shell": shell, "cols": 80, "rows": 24])
+    }
+
+    func subscribePty(_ id: UInt32) { sendJSON(["type": "pty.subscribe", "id": id]) }
+    func closePty(_ id: UInt32) { sendJSON(["type": "pty.close", "id": id]) }
+
+    func sendPtyInput(_ id: UInt32, text: String) {
+        guard let wsTask, let bytes = text.data(using: .utf8) else { return }
+        let frame = SunbeamBinary.encode(type: SunbeamBinary.ptyIn, sessionId: id, payload: bytes)
+        wsTask.send(.data(frame)) { _ in }
+    }
+
+    func setKeepAwake(_ enabled: Bool) {
+        keepAwake = enabled
+        sendJSON(["type": "power.keep_awake", "enabled": enabled])
+        if var p = activeProfile {
+            p.keepAwake = enabled
+            updateProfile(p)
+        }
+    }
+
+    func setCurtain(_ enabled: Bool) {
+        curtainEnabled = enabled
+        sendJSON(["type": "curtain.set", "enabled": enabled])
+    }
+
+    func updateNotifyConfig(barkUrl: String?, ntfyUrl: String?) {
+        var msg: [String: Any] = ["type": "notify.config"]
+        if let b = barkUrl, !b.isEmpty { msg["bark_url"] = b }
+        if let n = ntfyUrl, !n.isEmpty { msg["ntfy_url"] = n }
+        sendJSON(msg)
+        if var p = activeProfile {
+            p.barkUrl = barkUrl
+            p.ntfyUrl = ntfyUrl
+            updateProfile(p)
+        }
+    }
+
+    func sendNotifyTest() {
+        notifyFeedback = nil
+        sendJSON(["type": "notify.test"])
+    }
+
+    func updateProfile(_ updated: HostProfile) {
+        if let idx = hosts.firstIndex(where: { $0.hostId == updated.hostId }) {
+            hosts[idx] = updated
+        }
+        if activeProfile?.hostId == updated.hostId {
+            activeProfile = updated
+        }
+        saveHosts()
+    }
+
+    func removeHost(_ hostId: String) {
+        hosts.removeAll { $0.hostId == hostId }
+        if activeProfile?.hostId == hostId {
+            disconnect(manual: true)
+            activeProfile = nil
+            activeRoute = nil
+        }
+        saveHosts()
+    }
+}

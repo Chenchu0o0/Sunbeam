@@ -1,7 +1,7 @@
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::State;
 use axum::http::StatusCode;
-use axum::response::IntoResponse;
+use axum::response::{Html, IntoResponse};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use futures_util::{SinkExt, StreamExt};
@@ -12,9 +12,10 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::{mpsc, watch};
 
-use crate::auth::{make_paired_device, PairingState};
+use crate::auth::{build_pair_uri, make_paired_device, render_svg_qr, PairingState};
 use crate::capture::{capture_target_bgra, encode_bgra_to_jpeg, frame_fingerprint, list_windows};
 use crate::config::HostConfig;
+use crate::curtain::CurtainState;
 use crate::discovery::HostAddresses;
 use crate::input::{current_cursor_normalized, handle_key, handle_mouse, handle_text, is_process_elevated};
 use crate::notifier::Notifier;
@@ -31,6 +32,7 @@ pub struct AppState {
     pub pairing: Arc<Mutex<PairingState>>,
     pub addresses: Arc<Mutex<HostAddresses>>,
     pub power: Arc<KeepAwakeGuard>,
+    pub curtain: Arc<CurtainState>,
     pub pty: Arc<PtyManager>,
     pub notifier: Notifier,
     pub paused: Arc<AtomicBool>,
@@ -69,11 +71,55 @@ pub struct HealthResponse {
 
 pub fn build_router(state: AppState) -> Router {
     Router::new()
+        .route("/pair", get(pair_page_handler))
         .route("/api/health", get(health_handler))
         .route("/api/info", get(info_handler))
         .route("/pair/claim", post(pair_claim_handler))
         .route("/ws/host", get(ws_handler))
         .with_state(state)
+}
+
+async fn pair_page_handler(State(state): State<AppState>) -> Html<String> {
+    let cfg = state.config.lock().unwrap().clone();
+    let addrs = state.addresses.lock().unwrap().clone();
+    let pin = state.pairing.lock().unwrap().pin().to_string();
+    let uri = build_pair_uri(
+        &cfg.host_id,
+        &cfg.host_name,
+        &addrs.all_ips(),
+        cfg.port,
+        &pin,
+        &cfg.cert_fingerprint,
+    );
+    let svg = render_svg_qr(&uri);
+    Html(render_pair_html(&cfg.host_name, &pin, &cfg.cert_fingerprint, &addrs.all_ips(), cfg.port, &svg))
+}
+
+pub fn render_pair_html(
+    host_name: &str,
+    pin: &str,
+    fingerprint: &str,
+    ips: &[String],
+    port: u16,
+    svg_qr: &str,
+) -> String {
+    let ip_line = if ips.is_empty() {
+        "未检测到局域网 IP".to_string()
+    } else {
+        ips.join(" · ")
+    };
+    format!(
+        r#"<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>Sunbeam 配对</title>
+<style>body{{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#F8F7F3;color:#1B1B1B;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;}}
+.card{{background:#fff;border:1px solid rgba(27,27,27,.14);border-radius:24px;padding:32px 36px;max-width:400px;text-align:center;box-shadow:0 12px 36px rgba(0,0,0,.06);}}
+h1{{margin:0 0 6px;font-size:22px;letter-spacing:-.4px;}}.sub{{color:#6E6D68;font-size:13px;margin-bottom:20px;}}
+.qr{{display:inline-block;padding:12px;border-radius:16px;border:1px solid rgba(27,27,27,.12);background:#fff;}}
+.pin{{margin:18px 0 8px;font-size:28px;font-weight:700;letter-spacing:6px;}}
+.meta{{font-size:11.5px;color:#6E6D68;word-break:break-all;line-height:1.5;}}</style></head>
+<body><div class="card"><h1>Sunbeam · {host_name}</h1><div class="sub">用 iPhone 打开 Sunbeam 扫描下方二维码</div>
+<div class="qr">{svg_qr}</div><div class="pin">{pin}</div>
+<div class="meta">地址：{ip_line} · 端口 {port}<br>指纹：{fingerprint}</div></div></body></html>"#
+    )
 }
 
 async fn health_handler(State(state): State<AppState>) -> Json<HealthResponse> {
@@ -389,6 +435,10 @@ async fn handle_ws(socket: WebSocket, state: AppState) {
                                     elevated: is_process_elevated(),
                                     paired_count,
                                 }).await;
+                            }
+                            ClientMessage::CurtainSet { enabled } => {
+                                state.curtain.set_enabled(enabled);
+                                tracing::info!("隐私幕布已{}", if enabled { "开启" } else { "关闭" });
                             }
                             ClientMessage::NotifyConfig { bark_url, ntfy_url, idle_secs } => {
                                 {
