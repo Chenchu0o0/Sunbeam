@@ -7,12 +7,14 @@ import UIKit
 /// 自签 TLS SHA-256 指纹校验委托
 final class PinnedTLSDelegate: NSObject, URLSessionDelegate {
     let expectedFingerprint: String?
+    let allowSystemTrust: Bool
     var capturedFingerprint: String?
 
-    init(expectedFingerprint: String?) {
+    init(expectedFingerprint: String?, allowSystemTrust: Bool = false) {
         self.expectedFingerprint = expectedFingerprint?
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .uppercased()
+        self.allowSystemTrust = allowSystemTrust
     }
 
     static func sha256Hex(of der: Data) -> String {
@@ -25,8 +27,15 @@ final class PinnedTLSDelegate: NSObject, URLSessionDelegate {
         didReceive challenge: URLAuthenticationChallenge,
         completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void
     ) {
-        guard challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust,
-              let trust = challenge.protectionSpace.serverTrust,
+        guard challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust else {
+            completionHandler(.performDefaultHandling, nil)
+            return
+        }
+        if allowSystemTrust {
+            completionHandler(.performDefaultHandling, nil)
+            return
+        }
+        guard let trust = challenge.protectionSpace.serverTrust,
               let chain = SecTrustCopyCertificateChain(trust) as? [SecCertificate],
               let leaf = chain.first else {
             completionHandler(.cancelAuthenticationChallenge, nil)
@@ -114,6 +123,8 @@ final class SunbeamModel: ObservableObject {
     @Published var keepAwake: Bool = true
     @Published var paused: Bool = false
     @Published var curtainEnabled: Bool = false
+    @Published var hostElevated: Bool = false
+    @Published var transientNotice: String?
     @Published var notifyFeedback: String?
 
     @Published var windows: [RemoteWindow] = []
@@ -131,8 +142,11 @@ final class SunbeamModel: ObservableObject {
 
     private var wsSession: URLSession?
     private var wsTask: URLSessionWebSocketTask?
+    private var activeEndpoint: HostEndpoint?
     private var pingTimer: Timer?
     private var reconnectTask: Task<Void, Never>?
+    private var noticeTask: Task<Void, Never>?
+    private var lastPongAt: Date?
     private var reconnectAttempt = 0
     private var manualDisconnect = false
 
@@ -407,11 +421,14 @@ final class SunbeamModel: ObservableObject {
         return profile
     }
 
-    private func measureRtt(address: String, port: Int, fingerprint: String) async -> Int? {
-        guard let url = URL(string: "https://\(address):\(port)/api/health") else { return nil }
-        let delegate = PinnedTLSDelegate(expectedFingerprint: fingerprint)
+    private func measureRtt(endpoint: HostEndpoint, fingerprint: String) async -> Int? {
+        guard let url = URL(string: "\(endpoint.httpsBase)/api/health") else { return nil }
+        let delegate = PinnedTLSDelegate(
+            expectedFingerprint: endpoint.usesSystemTrust ? nil : fingerprint,
+            allowSystemTrust: endpoint.usesSystemTrust
+        )
         let cfg = URLSessionConfiguration.ephemeral
-        cfg.timeoutIntervalForRequest = 1.5
+        cfg.timeoutIntervalForRequest = endpoint.usesSystemTrust ? 3.0 : 1.5
         let session = URLSession(configuration: cfg, delegate: delegate, delegateQueue: nil)
         defer { session.invalidateAndCancel() }
         let start = Date()
@@ -422,6 +439,39 @@ final class SunbeamModel: ObservableObject {
             }
         } catch {}
         return nil
+    }
+
+    private func measureRtt(address: String, port: Int, fingerprint: String) async -> Int? {
+        let ep = HostEndpoint(
+            address: address,
+            port: port,
+            kind: isTailscaleIP(address) ? .tailscale : .lan
+        )
+        return await measureRtt(endpoint: ep, fingerprint: fingerprint)
+    }
+
+    private func pickBestEndpoint(for profile: HostProfile) async -> (HostEndpoint, Int)? {
+        let candidates = profile.candidates
+        guard !candidates.isEmpty else { return nil }
+        var best: (HostEndpoint, Int)?
+        await withTaskGroup(of: (HostEndpoint, Int?).self) { group in
+            for ep in candidates {
+                group.addTask {
+                    let rtt = await self.measureRtt(endpoint: ep, fingerprint: profile.fingerprint)
+                    return (ep, rtt)
+                }
+            }
+            for await (ep, rtt) in group {
+                if let rtt {
+                    if let current = best {
+                        if rtt < current.1 { best = (ep, rtt) }
+                    } else {
+                        best = (ep, rtt)
+                    }
+                }
+            }
+        }
+        return best
     }
 
     // MARK: - Smart Dial + WSS
@@ -440,27 +490,10 @@ final class SunbeamModel: ObservableObject {
             return
         }
 
-        var best: (HostEndpoint, Int)?
-        await withTaskGroup(of: (HostEndpoint, Int?).self) { group in
-            for ep in candidates {
-                group.addTask {
-                    let rtt = await self.measureRtt(address: ep.address, port: ep.port, fingerprint: profile.fingerprint)
-                    return (ep, rtt)
-                }
-            }
-            for await (ep, rtt) in group {
-                if let rtt {
-                    if let current = best {
-                        if rtt < current.1 { best = (ep, rtt) }
-                    } else {
-                        best = (ep, rtt)
-                    }
-                }
-            }
-        }
-
+        let best = await pickBestEndpoint(for: profile)
         let chosen = best?.0 ?? candidates[0]
         activeRoute = chosen.kind
+        activeEndpoint = chosen
         rttMs = best?.1
         openWebSocket(profile: profile, endpoint: chosen)
     }
@@ -470,7 +503,12 @@ final class SunbeamModel: ObservableObject {
             phase = .failed("无效的 WebSocket 地址")
             return
         }
-        let delegate = PinnedTLSDelegate(expectedFingerprint: profile.fingerprint)
+        activeEndpoint = endpoint
+        activeRoute = endpoint.kind
+        let delegate = PinnedTLSDelegate(
+            expectedFingerprint: endpoint.usesSystemTrust ? nil : profile.fingerprint,
+            allowSystemTrust: endpoint.usesSystemTrust
+        )
         let session = URLSession(configuration: .ephemeral, delegate: delegate, delegateQueue: nil)
         wsSession = session
         let task = session.webSocketTask(with: url)
@@ -533,8 +571,28 @@ final class SunbeamModel: ObservableObject {
         case "auth.ok":
             phase = .connected
             reconnectAttempt = 0
+            lastPongAt = Date()
             keepAwake = map["keep_awake"] as? Bool ?? keepAwake
             paused = map["paused"] as? Bool ?? false
+            hostElevated = map["elevated"] as? Bool ?? hostElevated
+            if var profile = activeProfile {
+                var changed = false
+                if let serverLan = map["lan_ips"] as? [String], !serverLan.isEmpty, serverLan != profile.lanIps {
+                    profile.lanIps = serverLan
+                    changed = true
+                }
+                if let serverTsRaw = map["tailscale_ip"] as? String {
+                    let cleanTs = serverTsRaw.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let nextTs = cleanTs.isEmpty ? nil : cleanTs
+                    if nextTs != profile.tailscaleIp {
+                        profile.tailscaleIp = nextTs
+                        changed = true
+                    }
+                }
+                if changed {
+                    updateProfile(profile)
+                }
+            }
             startPingTimer()
             startCapture(activeTarget, quality: activeProfile?.quality ?? .balanced)
         case "auth.error":
@@ -572,14 +630,63 @@ final class SunbeamModel: ObservableObject {
         case "host.status":
             keepAwake = map["keep_awake"] as? Bool ?? keepAwake
             paused = map["paused"] as? Bool ?? paused
+            hostElevated = map["elevated"] as? Bool ?? hostElevated
+        case "error":
+            if let msg = map["message"] as? String, !msg.isEmpty {
+                showNotice(msg)
+            }
         case "notify.result":
             notifyFeedback = map["message"] as? String
         case "pong":
+            lastPongAt = Date()
             if let ts = (map["ts"] as? NSNumber)?.int64Value {
                 let now = Int64(Date().timeIntervalSince1970 * 1000)
                 rttMs = max(0, min(9999, Int(now - ts)))
             }
         default:
+            break
+        }
+    }
+
+    func showNotice(_ message: String, duration: TimeInterval = 5.0) {
+        noticeTask?.cancel()
+        transientNotice = message
+        noticeTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(duration * 1_000_000_000))
+            guard !Task.isCancelled else { return }
+            if self?.transientNotice == message {
+                self?.transientNotice = nil
+            }
+        }
+    }
+
+    func dismissNotice() {
+        noticeTask?.cancel()
+        transientNotice = nil
+    }
+
+    func handleAppBecameActive() {
+        guard let profile = activeProfile else { return }
+        switch phase {
+        case .disconnected, .failed:
+            Task { await connectHost(profile) }
+        case .connected:
+            let stale = lastPongAt.map { Date().timeIntervalSince($0) > 4.0 } ?? true
+            if stale {
+                let checkMark = lastPongAt
+                sendJSON(["type": "ping", "ts": Int64(Date().timeIntervalSince1970 * 1000)])
+                Task { @MainActor [weak self] in
+                    try? await Task.sleep(nanoseconds: 2_000_000_000)
+                    guard let self, self.phase == .connected, !self.manualDisconnect else { return }
+                    if self.lastPongAt == checkMark {
+                        let ep = self.activeEndpoint ?? profile.candidates.first
+                        if let ep {
+                            self.handleSocketLost(profile: profile, endpoint: ep)
+                        }
+                    }
+                }
+            }
+        case .connecting, .reconnecting:
             break
         }
     }
@@ -596,10 +703,17 @@ final class SunbeamModel: ObservableObject {
         let sec = delays[min(reconnectAttempt, delays.count - 1)]
         reconnectAttempt += 1
         reconnectTask?.cancel()
-        reconnectTask = Task {
+        reconnectTask = Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: UInt64(sec) * 1_000_000_000)
+            guard let self, !Task.isCancelled, !self.manualDisconnect else { return }
+            let latestProfile = self.activeProfile ?? profile
+            let best = await self.pickBestEndpoint(for: latestProfile)
+            let chosen = best?.0 ?? endpoint
+            if let rtt = best?.1 {
+                self.rttMs = rtt
+            }
             guard !Task.isCancelled, !self.manualDisconnect else { return }
-            self.openWebSocket(profile: profile, endpoint: endpoint)
+            self.openWebSocket(profile: latestProfile, endpoint: chosen)
         }
     }
 
@@ -635,7 +749,21 @@ final class SunbeamModel: ObservableObject {
         guard let wsTask,
               let data = try? JSONSerialization.data(withJSONObject: dict),
               let str = String(data: data, encoding: .utf8) else { return }
-        wsTask.send(.string(str)) { _ in }
+        wsTask.send(.string(str)) { [weak self] error in
+            guard let error else { return }
+            Task { @MainActor [weak self] in
+                guard let self,
+                      self.wsTask === wsTask,
+                      self.phase == .connected,
+                      !self.manualDisconnect,
+                      let profile = self.activeProfile else { return }
+                let ep = self.activeEndpoint ?? profile.candidates.first
+                if let ep {
+                    self.showNotice("连接中断，正在重新连接… (\(error.localizedDescription))", duration: 3.0)
+                    self.handleSocketLost(profile: profile, endpoint: ep)
+                }
+            }
+        }
     }
 
     func refreshWindows() { sendJSON(["type": "window.list"]) }

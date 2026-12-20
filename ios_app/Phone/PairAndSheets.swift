@@ -270,6 +270,7 @@ struct PhoneSettingsSheet: View {
 
     @State private var barkText = ""
     @State private var ntfyText = ""
+    @State private var tailscaleText = ""
     @State private var customHostText = ""
 
     var body: some View {
@@ -337,17 +338,23 @@ struct PhoneSettingsSheet: View {
                     }
 
                     Section("主机网络") {
-                        LabeledContent("LAN", value: profile.lanIps.joined(separator: ", "))
-                        LabeledContent("Tailscale", value: profile.tailscaleIp ?? "无")
+                        LabeledContent("当前线路", value: model.activeRoute?.rawValue ?? "未连接")
+                        LabeledContent("主机权限", value: model.hostElevated ? "管理员（可控提权窗口）" : "普通权限（提权窗口需管理员启动）")
+                        LabeledContent("LAN", value: profile.lanIps.isEmpty ? "无" : profile.lanIps.joined(separator: ", "))
                         LabeledContent("端口", value: "\(profile.port)")
+                        TextField("Tailscale IP（如 100.x.y.z，可选）", text: $tailscaleText)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                        TextField("域名、IP:端口 或 https://...", text: $customHostText)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
                         Text("指纹：\(profile.fingerprint)")
                             .font(.system(.caption2, design: .monospaced))
                             .foregroundStyle(Station.ink.opacity(0.5))
-                        TextField("备用自定义地址（可选）", text: $customHostText)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
                         Button("保存地址并重测速") {
                             var next = profile
+                            let ts = tailscaleText.trimmingCharacters(in: .whitespacesAndNewlines)
+                            next.tailscaleIp = ts.isEmpty ? nil : ts
                             let c = customHostText.trimmingCharacters(in: .whitespacesAndNewlines)
                             next.customHost = c.isEmpty ? nil : c
                             model.updateProfile(next)
@@ -381,6 +388,7 @@ struct PhoneSettingsSheet: View {
             if let p = model.activeProfile {
                 barkText = p.barkUrl ?? ""
                 ntfyText = p.ntfyUrl ?? ""
+                tailscaleText = p.tailscaleIp ?? ""
                 customHostText = p.customHost ?? ""
             }
         }

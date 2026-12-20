@@ -185,6 +185,12 @@ pub enum ServerMessage {
         bark_url: Option<String>,
         ntfy_url: Option<String>,
         idle_secs: u64,
+        #[serde(default)]
+        lan_ips: Vec<String>,
+        #[serde(default)]
+        tailscale_ip: Option<String>,
+        #[serde(default)]
+        elevated: bool,
     },
     #[serde(rename = "auth.error")]
     AuthError {

@@ -203,6 +203,7 @@ async fn ws_handler(
 struct CaptureConfig {
     target: String,
     quality: QualityPreset,
+    revision: u64,
 }
 
 async fn handle_ws(socket: WebSocket, state: AppState) {
@@ -223,7 +224,10 @@ async fn handle_ws(socket: WebSocket, state: AppState) {
     let mut pty_rx = state.pty.subscribe();
     let subscribed_ptys: Arc<Mutex<HashSet<u32>>> = Arc::new(Mutex::new(HashSet::new()));
     let capture_cfg: Arc<Mutex<Option<CaptureConfig>>> = Arc::new(Mutex::new(None));
+    let mut capture_revision: u64 = 0;
     let mut last_frame_hash: u64 = 0;
+    let mut last_capture_revision: u64 = 0;
+    let last_uipi_warn: Arc<Mutex<Option<std::time::Instant>>> = Arc::new(Mutex::new(None));
 
     // 后台画面采集任务（仅在 authed && capture_cfg Some && !paused 时推帧）
     let cap_cfg_task = capture_cfg.clone();
@@ -256,6 +260,11 @@ async fn handle_ws(socket: WebSocket, state: AppState) {
             .flatten();
 
             if let Some((bgra, w, h, hash, cursor)) = capture_res {
+                let force_push = cfg.revision != last_capture_revision;
+                if force_push {
+                    last_capture_revision = cfg.revision;
+                    last_frame_hash = 0;
+                }
                 if hash != last_frame_hash {
                     last_frame_hash = hash;
                     let encoded = tokio::task::spawn_blocking(move || {
@@ -335,6 +344,7 @@ async fn handle_ws(socket: WebSocket, state: AppState) {
                                 }
                                 tracing::info!("已认证移动端接入: {:?}", device_name);
                                 let cfg = state.config.lock().unwrap().clone();
+                                let addrs = state.addresses.lock().unwrap().clone();
                                 send_json(&out_tx, &ServerMessage::AuthOk {
                                     host_id: cfg.host_id,
                                     host_name: cfg.host_name,
@@ -343,6 +353,9 @@ async fn handle_ws(socket: WebSocket, state: AppState) {
                                     bark_url: cfg.notify.bark_url,
                                     ntfy_url: cfg.notify.ntfy_url,
                                     idle_secs: cfg.notify.idle_secs,
+                                    lan_ips: addrs.lan_ips,
+                                    tailscale_ip: addrs.tailscale_ip,
+                                    elevated: is_process_elevated(),
                                 }).await;
                                 let windows = tokio::task::spawn_blocking(list_windows).await.unwrap_or_default();
                                 send_json(&out_tx, &ServerMessage::WindowListResult { windows }).await;
@@ -360,7 +373,12 @@ async fn handle_ws(socket: WebSocket, state: AppState) {
                                 send_json(&out_tx, &ServerMessage::WindowListResult { windows }).await;
                             }
                             ClientMessage::CaptureStart { target, quality } => {
-                                *capture_cfg.lock().unwrap() = Some(CaptureConfig { target, quality });
+                                capture_revision = capture_revision.wrapping_add(1);
+                                *capture_cfg.lock().unwrap() = Some(CaptureConfig {
+                                    target,
+                                    quality,
+                                    revision: capture_revision,
+                                });
                             }
                             ClientMessage::CaptureStop => {
                                 *capture_cfg.lock().unwrap() = None;
@@ -369,24 +387,39 @@ async fn handle_ws(socket: WebSocket, state: AppState) {
                                 if state.paused.load(Ordering::Relaxed) {
                                     continue;
                                 }
+                                let warn_tx = out_tx.clone();
+                                let warn_gate = last_uipi_warn.clone();
                                 tokio::task::spawn_blocking(move || {
-                                    handle_mouse(&kind, target.as_deref(), nx, ny, dx, dy, button.as_deref(), delta);
+                                    let ok = handle_mouse(&kind, target.as_deref(), nx, ny, dx, dy, button.as_deref(), delta);
+                                    if !ok && !is_process_elevated() {
+                                        notify_uipi_blocked_throttled(&warn_tx, &warn_gate);
+                                    }
                                 });
                             }
                             ClientMessage::InputKey { target, vk, modifiers, down } => {
                                 if state.paused.load(Ordering::Relaxed) {
                                     continue;
                                 }
+                                let warn_tx = out_tx.clone();
+                                let warn_gate = last_uipi_warn.clone();
                                 tokio::task::spawn_blocking(move || {
-                                    handle_key(target.as_deref(), vk, &modifiers, down);
+                                    let ok = handle_key(target.as_deref(), vk, &modifiers, down);
+                                    if !ok && !is_process_elevated() {
+                                        notify_uipi_blocked_throttled(&warn_tx, &warn_gate);
+                                    }
                                 });
                             }
                             ClientMessage::InputText { target, text, submit_enter } => {
                                 if state.paused.load(Ordering::Relaxed) {
                                     continue;
                                 }
+                                let warn_tx = out_tx.clone();
+                                let warn_gate = last_uipi_warn.clone();
                                 tokio::task::spawn_blocking(move || {
-                                    handle_text(target.as_deref(), &text, submit_enter);
+                                    let ok = handle_text(target.as_deref(), &text, submit_enter);
+                                    if !ok && !is_process_elevated() {
+                                        notify_uipi_blocked_throttled(&warn_tx, &warn_gate);
+                                    }
                                 });
                             }
                             ClientMessage::PtyList => {
@@ -480,6 +513,31 @@ async fn handle_ws(socket: WebSocket, state: AppState) {
     capture_task.abort();
     drop(out_tx);
     let _ = writer.await;
+}
+
+fn notify_uipi_blocked_throttled(
+    tx: &mpsc::Sender<Message>,
+    last_warn: &Arc<Mutex<Option<std::time::Instant>>>,
+) {
+    let should_warn = {
+        let mut guard = last_warn.lock().unwrap();
+        let now = std::time::Instant::now();
+        match *guard {
+            Some(prev) if now.duration_since(prev) < Duration::from_secs(5) => false,
+            _ => {
+                *guard = Some(now);
+                true
+            }
+        }
+    };
+    if should_warn {
+        let msg = ServerMessage::Error {
+            message: "输入被 Windows 拦截：当前目标窗口需要管理员权限，请右键以管理员身份运行 sunbeam-host.exe".to_string(),
+        };
+        if let Ok(text) = serde_json::to_string(&msg) {
+            let _ = tx.try_send(Message::Text(text));
+        }
+    }
 }
 
 async fn send_json(tx: &mpsc::Sender<Message>, msg: &ServerMessage) {

@@ -29,6 +29,7 @@ private enum ActiveSheet: String, Identifiable {
 struct RemoteDesktopView: View {
     @ObservedObject var model: SunbeamModel
     @ObservedObject var voice: VoiceEngine
+    @Environment(\.scenePhase) private var scenePhase
 
     @State private var manualPadOpen = false
     @State private var phoneInputActive = false
@@ -94,6 +95,11 @@ struct RemoteDesktopView: View {
                 TerminalSheet(model: model)
                     .presentationDetents([.fraction(0.88), .large])
                     .presentationDragIndicator(.visible)
+            }
+        }
+        .onChange(of: scenePhase) { _, newPhase in
+            if newPhase == .active {
+                model.handleAppBecameActive()
             }
         }
     }
@@ -170,6 +176,32 @@ struct RemoteDesktopView: View {
                 .padding(.horizontal, 20)
                 .padding(.top, 6)
                 .padding(.bottom, 10)
+            }
+
+            if let notice = model.transientNotice, !fullscreen {
+                HStack(spacing: 8) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                    Text(notice)
+                        .font(.caption)
+                        .foregroundStyle(Station.ink)
+                        .lineLimit(2)
+                    Spacer()
+                    Button {
+                        model.dismissNotice()
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(Station.ink.opacity(0.6))
+                            .frame(width: 24, height: 24)
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .background(Color.orange.opacity(0.14), in: RoundedRectangle(cornerRadius: 10))
+                .padding(.horizontal, 12)
+                .padding(.bottom, 6)
             }
 
             if case let .failed(msg) = model.phase, !fullscreen {

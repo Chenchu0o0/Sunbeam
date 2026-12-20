@@ -1,4 +1,32 @@
 use crate::protocol::TARGET_PRIMARY_DESKTOP;
+use std::sync::{Mutex, OnceLock};
+
+#[derive(Default)]
+struct SubpixelAccum {
+    rem_x: f64,
+    rem_y: f64,
+}
+
+impl SubpixelAccum {
+    fn accumulate(&mut self, dx: f64, dy: f64) -> (i32, i32) {
+        let tx = self.rem_x + dx;
+        let ty = self.rem_y + dy;
+        let ix = tx.trunc() as i32;
+        let iy = ty.trunc() as i32;
+        self.rem_x = tx - ix as f64;
+        self.rem_y = ty - iy as f64;
+        (ix, iy)
+    }
+}
+
+fn subpixel_accum() -> &'static Mutex<SubpixelAccum> {
+    static ACCUM: OnceLock<Mutex<SubpixelAccum>> = OnceLock::new();
+    ACCUM.get_or_init(|| Mutex::new(SubpixelAccum::default()))
+}
+
+fn accumulate_move_rel(dx: f64, dy: f64) -> (i32, i32) {
+    subpixel_accum().lock().unwrap().accumulate(dx, dy)
+}
 
 /// 将窗口内归一化坐标 (0.0..=1.0) 映射到虚拟桌面绝对 SendInput 坐标 (0..=65535)
 pub fn map_normalized_to_virtual_desktop(
@@ -133,12 +161,20 @@ mod win_impl {
         }
     }
 
-    fn send_inputs(inputs: &[INPUT]) {
+    fn send_inputs(inputs: &[INPUT]) -> bool {
         if inputs.is_empty() {
-            return;
+            return true;
         }
         unsafe {
-            let _ = SendInput(inputs, size_of::<INPUT>() as i32);
+            let sent = SendInput(inputs, size_of::<INPUT>() as i32);
+            if sent != inputs.len() as u32 {
+                tracing::warn!(
+                    "SendInput 被部分或全部拦截: sent={sent}, expected={} (目标窗口可能为管理员权限，UIPI 拦截)",
+                    inputs.len()
+                );
+                return false;
+            }
+            true
         }
     }
 
@@ -209,7 +245,7 @@ mod win_impl {
         dy: Option<f64>,
         button: Option<&str>,
         delta: Option<i32>,
-    ) {
+    ) -> bool {
         let rect = target_rect(target);
         let (vleft, vtop, vw, vh) = unsafe {
             (
@@ -220,7 +256,9 @@ mod win_impl {
             )
         };
 
-        let mut inputs = Vec::new();
+        let mut ok = true;
+        let has_action = matches!(kind, "down" | "up" | "click" | "dblclick" | "wheel");
+
         if let (Some(x), Some(y)) = (nx, ny) {
             let (ax, ay) = map_normalized_to_virtual_desktop(
                 x,
@@ -234,16 +272,24 @@ mod win_impl {
                 vw,
                 vh,
             );
-            inputs.push(mouse_input(
+            ok &= send_inputs(&[mouse_input(
                 (MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK).0,
                 ax,
                 ay,
                 0,
-            ));
+            )]);
+            if !ok {
+                return false;
+            }
+            if has_action {
+                std::thread::sleep(std::time::Duration::from_millis(8));
+            }
         } else if kind == "move_rel" {
-            let rdx = dx.unwrap_or(0.0).round() as i32;
-            let rdy = dy.unwrap_or(0.0).round() as i32;
-            inputs.push(mouse_input(MOUSEEVENTF_MOVE.0, rdx, rdy, 0));
+            let (rdx, rdy) = accumulate_move_rel(dx.unwrap_or(0.0), dy.unwrap_or(0.0));
+            if rdx == 0 && rdy == 0 {
+                return true;
+            }
+            return send_inputs(&[mouse_input(MOUSEEVENTF_MOVE.0, rdx, rdy, 0)]);
         }
 
         let (down_flag, up_flag) = match button.unwrap_or("left") {
@@ -253,29 +299,41 @@ mod win_impl {
         };
 
         match kind {
-            "down" => inputs.push(mouse_input(down_flag, 0, 0, 0)),
-            "up" => inputs.push(mouse_input(up_flag, 0, 0, 0)),
+            "down" => ok &= send_inputs(&[mouse_input(down_flag, 0, 0, 0)]),
+            "up" => ok &= send_inputs(&[mouse_input(up_flag, 0, 0, 0)]),
             "click" => {
-                inputs.push(mouse_input(down_flag, 0, 0, 0));
-                inputs.push(mouse_input(up_flag, 0, 0, 0));
+                ok &= send_inputs(&[mouse_input(down_flag, 0, 0, 0)]);
+                if ok {
+                    std::thread::sleep(std::time::Duration::from_millis(12));
+                    ok &= send_inputs(&[mouse_input(up_flag, 0, 0, 0)]);
+                }
             }
             "dblclick" => {
-                inputs.push(mouse_input(down_flag, 0, 0, 0));
-                inputs.push(mouse_input(up_flag, 0, 0, 0));
-                inputs.push(mouse_input(down_flag, 0, 0, 0));
-                inputs.push(mouse_input(up_flag, 0, 0, 0));
+                ok &= send_inputs(&[mouse_input(down_flag, 0, 0, 0)]);
+                if ok {
+                    std::thread::sleep(std::time::Duration::from_millis(12));
+                    ok &= send_inputs(&[mouse_input(up_flag, 0, 0, 0)]);
+                }
+                if ok {
+                    std::thread::sleep(std::time::Duration::from_millis(40));
+                    ok &= send_inputs(&[mouse_input(down_flag, 0, 0, 0)]);
+                }
+                if ok {
+                    std::thread::sleep(std::time::Duration::from_millis(12));
+                    ok &= send_inputs(&[mouse_input(up_flag, 0, 0, 0)]);
+                }
             }
             "wheel" => {
                 let d = delta.unwrap_or(0) as u32;
-                inputs.push(mouse_input(MOUSEEVENTF_WHEEL.0, 0, 0, d));
+                ok &= send_inputs(&[mouse_input(MOUSEEVENTF_WHEEL.0, 0, 0, d)]);
             }
             _ => {}
         }
 
-        send_inputs(&inputs);
+        ok
     }
 
-    pub fn handle_key(target: Option<&str>, vk: u16, modifiers: &[String], down: Option<bool>) {
+    pub fn handle_key(target: Option<&str>, vk: u16, modifiers: &[String], down: Option<bool>) -> bool {
         let _ = ensure_foreground(target);
         let mod_vks: Vec<u16> = modifiers
             .iter()
@@ -313,11 +371,11 @@ mod win_impl {
                 }
             }
         }
-        send_inputs(&inputs);
+        send_inputs(&inputs)
     }
 
     /// Unicode 字符串直接注入（绕过电脑输入法状态，完美支持中文）
-    pub fn handle_text(target: Option<&str>, text: &str, submit_enter: bool) {
+    pub fn handle_text(target: Option<&str>, text: &str, submit_enter: bool) -> bool {
         let _ = ensure_foreground(target);
         let mut inputs = Vec::new();
         for ch in text.encode_utf16() {
@@ -336,10 +394,18 @@ mod win_impl {
             inputs.push(key_input(VK_RETURN.0, 0, 0));
             inputs.push(key_input(VK_RETURN.0, 0, KEYEVENTF_KEYUP.0));
         }
-        // 分批发送避免单次输入队列过长
-        for chunk in inputs.chunks(64) {
-            send_inputs(chunk);
+        if inputs.is_empty() {
+            return true;
         }
+        // 分批发送避免单次输入队列过长
+        let mut ok = true;
+        for chunk in inputs.chunks(64) {
+            if !send_inputs(chunk) {
+                ok = false;
+                break;
+            }
+        }
+        ok
     }
 }
 
@@ -360,12 +426,17 @@ pub fn handle_mouse(
     _dy: Option<f64>,
     _button: Option<&str>,
     _delta: Option<i32>,
-) {
+) -> bool {
+    true
 }
 #[cfg(not(windows))]
-pub fn handle_key(_target: Option<&str>, _vk: u16, _modifiers: &[String], _down: Option<bool>) {}
+pub fn handle_key(_target: Option<&str>, _vk: u16, _modifiers: &[String], _down: Option<bool>) -> bool {
+    true
+}
 #[cfg(not(windows))]
-pub fn handle_text(_target: Option<&str>, _text: &str, _submit_enter: bool) {}
+pub fn handle_text(_target: Option<&str>, _text: &str, _submit_enter: bool) -> bool {
+    true
+}
 
 #[cfg(test)]
 mod tests {
@@ -389,5 +460,30 @@ mod tests {
         let (x, y) = map_normalized_to_virtual_desktop(-2.0, 5.0, 100, 100, 800, 600, 0, 0, 1920, 1080);
         assert!(x >= 0 && x <= 65535);
         assert!(y >= 0 && y <= 65535);
+    }
+
+    #[test]
+    fn maps_physical_2560x1440_boundaries() {
+        assert_eq!(
+            map_normalized_to_virtual_desktop(0.0, 0.0, 0, 0, 2560, 1440, 0, 0, 2560, 1440),
+            (0, 0)
+        );
+        assert_eq!(
+            map_normalized_to_virtual_desktop(1.0, 1.0, 0, 0, 2560, 1440, 0, 0, 2560, 1440),
+            (65535, 65535)
+        );
+        let (xm, ym) = map_normalized_to_virtual_desktop(0.5, 0.5, 0, 0, 2560, 1440, 0, 0, 2560, 1440);
+        assert!((xm - 32768).abs() <= 1);
+        assert!((ym - 32768).abs() <= 1);
+    }
+
+    #[test]
+    fn subpixel_accumulator_preserves_fraction() {
+        let mut acc = SubpixelAccum::default();
+        assert_eq!(acc.accumulate(0.4, -0.4), (0, 0));
+        assert_eq!(acc.accumulate(0.4, -0.4), (0, 0));
+        assert_eq!(acc.accumulate(0.4, -0.4), (1, -1));
+        assert!((acc.rem_x - 0.2).abs() < 1e-9);
+        assert!((acc.rem_y - (-0.2)).abs() < 1e-9);
     }
 }

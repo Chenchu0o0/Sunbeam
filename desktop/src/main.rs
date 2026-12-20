@@ -44,8 +44,25 @@ struct Cli {
     show_qr: bool,
 }
 
+#[cfg(windows)]
+fn enable_dpi_awareness() {
+    use windows::Win32::UI::HiDpi::{
+        SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::SetProcessDPIAware;
+    unsafe {
+        if SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2).is_err() {
+            let _ = SetProcessDPIAware();
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn enable_dpi_awareness() {}
+
 #[tokio::main]
 async fn main() {
+    enable_dpi_awareness();
     #[allow(deprecated)]
     let _ = rustls::crypto::ring::default_provider().install_default();
     tracing_subscriber::fmt()
@@ -124,6 +141,25 @@ async fn main() {
         }
     });
 
+    // 后台定期刷新本机局域网 / Tailscale IP（支持网络切换后动态更新）
+    let addr_state = state.clone();
+    tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(Duration::from_secs(15)).await;
+            if let Ok(fresh) = tokio::task::spawn_blocking(detect_host_addresses).await {
+                let mut guard = addr_state.addresses.lock().unwrap();
+                if guard.lan_ips != fresh.lan_ips || guard.tailscale_ip != fresh.tailscale_ip {
+                    tracing::info!(
+                        "检测到网络地址变化: lan={:?}, tailscale={:?}",
+                        fresh.lan_ips,
+                        fresh.tailscale_ip
+                    );
+                    *guard = fresh;
+                }
+            }
+        }
+    });
+
     // 打印启动摘要与配对二维码
     let pin = pairing.lock().unwrap().pin().to_string();
     let pair_uri = build_pair_uri(&host_id, &host_name, &addrs.all_ips(), port, &pin, &fingerprint);
@@ -133,6 +169,9 @@ async fn main() {
     println!("  监听端口 : {port} (HTTPS / WSS 自签 TLS)");
     println!("  局域网 IP: {}", if addrs.lan_ips.is_empty() { "未检测到".to_string() } else { addrs.lan_ips.join(", ") });
     println!("  Tailscale: {}", addrs.tailscale_ip.as_deref().unwrap_or("未检测到"));
+    if addrs.tailscale_ip.is_none() {
+        println!("  跨网提示 : 在电脑与 iPhone 登录同一 Tailscale 账号后，出门 4G/5G 自动切换外网直连");
+    }
     println!("  管理员权限: {}", if is_process_elevated() { "是（可遥控提权窗口）" } else { "否（仅可遥控普通权限窗口）" });
     println!("  证书指纹 : {fingerprint}");
     println!("  配对 PIN : {pin}（10 分钟内有效，可随时按 R 刷新）");

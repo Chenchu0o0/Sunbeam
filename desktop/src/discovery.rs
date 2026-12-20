@@ -77,6 +77,19 @@ pub fn detect_host_addresses() -> HostAddresses {
         }
     }
 
+    // 3. 尝试静默调用 `tailscale ip -4`（优先使用 Tailscale 官方返回值）
+    if let Ok(output) = Command::new("tailscale").args(["ip", "-4"]).output() {
+        if output.status.success() {
+            let text = String::from_utf8_lossy(&output.stdout);
+            for line in text.lines() {
+                if let Ok(v4) = line.trim().parse::<Ipv4Addr>() {
+                    tailscale_ip = Some(v4.to_string());
+                    break;
+                }
+            }
+        }
+    }
+
     HostAddresses {
         lan_ips,
         tailscale_ip,

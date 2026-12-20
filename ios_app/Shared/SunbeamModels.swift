@@ -32,9 +32,72 @@ struct HostEndpoint: Hashable {
     let address: String
     let port: Int
     let kind: RouteKind
+    let usesSystemTrust: Bool
+    let omitPortInURL: Bool
 
-    var httpsBase: String { "https://\(address):\(port)" }
-    var wssURL: URL? { URL(string: "wss://\(address):\(port)/ws/host") }
+    init(
+        address: String,
+        port: Int,
+        kind: RouteKind,
+        usesSystemTrust: Bool = false,
+        omitPortInURL: Bool = false
+    ) {
+        self.address = address
+        self.port = port
+        self.kind = kind
+        self.usesSystemTrust = usesSystemTrust
+        self.omitPortInURL = omitPortInURL
+    }
+
+    private var formattedHost: String {
+        address.contains(":") && !address.hasPrefix("[") ? "[\(address)]" : address
+    }
+
+    private var authority: String {
+        omitPortInURL ? formattedHost : "\(formattedHost):\(port)"
+    }
+
+    var httpsBase: String { "https://\(authority)" }
+    var wssURL: URL? { URL(string: "wss://\(authority)/ws/host") }
+
+    static func parseCustom(_ raw: String, fallbackPort: Int) -> HostEndpoint? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+
+        let lowered = trimmed.lowercased()
+        let isExplicitSecureScheme = lowered.hasPrefix("https://") || lowered.hasPrefix("wss://")
+        let candidateString = isExplicitSecureScheme
+            ? trimmed
+            : (lowered.contains("://") ? trimmed : "https://\(trimmed)")
+
+        guard let comps = URLComponents(string: candidateString),
+              let host = comps.host?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !host.isEmpty else {
+            return nil
+        }
+
+        if isExplicitSecureScheme {
+            let port = comps.port ?? 443
+            let omitPort = (comps.port == nil)
+            return HostEndpoint(
+                address: host,
+                port: port,
+                kind: isTailscaleIP(host) ? .tailscale : .custom,
+                usesSystemTrust: true,
+                omitPortInURL: omitPort
+            )
+        }
+
+        let port = comps.port ?? fallbackPort
+        let kind: RouteKind = isTailscaleIP(host) ? .tailscale : .custom
+        return HostEndpoint(
+            address: host,
+            port: port,
+            kind: kind,
+            usesSystemTrust: false,
+            omitPortInURL: false
+        )
+    }
 }
 
 struct HostProfile: Codable, Identifiable, Equatable {
@@ -64,14 +127,25 @@ struct HostProfile: Codable, Identifiable, Equatable {
 
     var candidates: [HostEndpoint] {
         var list: [HostEndpoint] = []
-        for ip in lanIps where !ip.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            list.append(HostEndpoint(address: ip, port: port, kind: .lan))
+        var seen: Set<String> = []
+        func appendUnique(_ ep: HostEndpoint) {
+            let key = "\(ep.address.lowercased()):\(ep.port):\(ep.usesSystemTrust):\(ep.omitPortInURL)"
+            if seen.insert(key).inserted {
+                list.append(ep)
+            }
+        }
+        for ip in lanIps {
+            let clean = ip.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !clean.isEmpty {
+                appendUnique(HostEndpoint(address: clean, port: port, kind: .lan))
+            }
         }
         if let ts = tailscaleIp?.trimmingCharacters(in: .whitespacesAndNewlines), !ts.isEmpty {
-            list.append(HostEndpoint(address: ts, port: port, kind: .tailscale))
+            appendUnique(HostEndpoint(address: ts, port: port, kind: .tailscale))
         }
-        if let c = customHost?.trimmingCharacters(in: .whitespacesAndNewlines), !c.isEmpty {
-            list.append(HostEndpoint(address: c, port: port, kind: .custom))
+        if let c = customHost?.trimmingCharacters(in: .whitespacesAndNewlines),
+           let ep = HostEndpoint.parseCustom(c, fallbackPort: port) {
+            appendUnique(ep)
         }
         return list
     }

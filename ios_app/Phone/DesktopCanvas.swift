@@ -9,9 +9,7 @@ struct DesktopCanvasStage: View {
 
     @State private var viewportRatio: CGFloat = 0.56
     @State private var zoomScale: CGFloat = 1.0
-    @State private var lastZoom: CGFloat = 1.0
     @State private var panOffset: CGSize = .zero
-    @State private var lastPan: CGSize = .zero
     @State private var ripplePoint: CGPoint?
     @State private var dragLocked = false
 
@@ -140,6 +138,10 @@ struct DesktopCanvasStage: View {
 
     private func canvasView(isFullscreen: Bool) -> some View {
         GeometryReader { geo in
+            let containerSize = geo.size
+            let imageSize = model.latestFrame?.size ?? .zero
+            let fitRect = CanvasGeometry.fittedRect(imageSize: imageSize, in: containerSize)
+
             ZStack {
                 Color.black
 
@@ -149,68 +151,20 @@ struct DesktopCanvasStage: View {
                         Image(uiImage: image)
                             .resizable()
                             .scaledToFill()
-                            .frame(width: geo.size.width, height: geo.size.height)
+                            .frame(width: containerSize.width, height: containerSize.height)
                             .blur(radius: 18)
                             .opacity(0.32)
                             .clipped()
+                            .allowsHitTesting(false)
                     }
 
                     Image(uiImage: image)
                         .resizable()
                         .scaledToFit()
-                        .scaleEffect(zoomScale)
+                        .frame(width: containerSize.width, height: containerSize.height)
+                        .scaleEffect(zoomScale, anchor: .center)
                         .offset(panOffset)
-                        .frame(width: geo.size.width, height: geo.size.height)
-                        .contentShape(Rectangle())
-                        .gesture(
-                            SpatialTapGesture()
-                                .onEnded { value in
-                                    guard !manualPadOpen else { return }
-                                    let nx = Double((value.location.x / max(1, geo.size.width)).clamped(to: 0...1))
-                                    let ny = Double((value.location.y / max(1, geo.size.height)).clamped(to: 0...1))
-                                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                                    triggerRipple(at: value.location)
-                                    model.sendMouse(kind: "click", nx: nx, ny: ny, button: "left")
-                                }
-                        )
-                        .simultaneousGesture(
-                            MagnificationGesture()
-                                .onChanged { val in
-                                    zoomScale = min(4.0, max(1.0, lastZoom * val))
-                                }
-                                .onEnded { _ in
-                                    lastZoom = zoomScale
-                                    if zoomScale <= 1.05 {
-                                        withAnimation(.spring(duration: 0.25)) {
-                                            zoomScale = 1.0
-                                            lastZoom = 1.0
-                                            panOffset = .zero
-                                            lastPan = .zero
-                                        }
-                                    }
-                                }
-                        )
-                        .simultaneousGesture(
-                            DragGesture(minimumDistance: 12)
-                                .onChanged { val in
-                                    guard !manualPadOpen else { return }
-                                    if zoomScale > 1.05 {
-                                        panOffset = CGSize(
-                                            width: lastPan.width + val.translation.width,
-                                            height: lastPan.height + val.translation.height
-                                        )
-                                    } else {
-                                        // 默认单指上下滑 = 远程滚轮
-                                        let delta = Int(-val.velocity.height * 0.14)
-                                        if abs(delta) > 8 {
-                                            model.sendMouse(kind: "wheel", delta: delta)
-                                        }
-                                    }
-                                }
-                                .onEnded { _ in
-                                    lastPan = panOffset
-                                }
-                        )
+                        .allowsHitTesting(false)
 
                     if let pt = ripplePoint {
                         Circle()
@@ -222,12 +176,85 @@ struct DesktopCanvasStage: View {
                     }
 
                     if manualPadOpen, let c = model.cursorNorm {
+                        let cursorPt = CanvasGeometry.viewPoint(
+                            for: c,
+                            fittedRect: fitRect,
+                            containerSize: containerSize,
+                            zoomScale: zoomScale,
+                            panOffset: panOffset
+                        )
                         Circle()
                             .fill(Color.white)
                             .overlay(Circle().stroke(Color.black, lineWidth: 2))
                             .frame(width: 12, height: 12)
-                            .position(x: c.x * geo.size.width, y: c.y * geo.size.height)
+                            .position(cursorPt)
                             .allowsHitTesting(false)
+                    }
+
+                    // 顶层稳定坐标系原生 UIKit 手势层（不受 scaleEffect 影响）
+                    CanvasGestureOverlay(
+                        containerSize: containerSize,
+                        imageSize: imageSize,
+                        zoomScale: $zoomScale,
+                        panOffset: $panOffset,
+                        onTap: { pt in
+                            guard let norm = CanvasGeometry.normalizedPoint(
+                                for: pt,
+                                fittedRect: fitRect,
+                                containerSize: containerSize,
+                                zoomScale: zoomScale,
+                                panOffset: panOffset
+                            ) else { return }
+                            guard model.phase == .connected else {
+                                model.showNotice("当前未连接到电脑，正在尝试重连…", duration: 3.0)
+                                model.handleAppBecameActive()
+                                return
+                            }
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            triggerRipple(at: pt)
+                            model.sendMouse(kind: "click", nx: Double(norm.x), ny: Double(norm.y), button: "left")
+                        },
+                        onLongPress: { pt in
+                            guard let norm = CanvasGeometry.normalizedPoint(
+                                for: pt,
+                                fittedRect: fitRect,
+                                containerSize: containerSize,
+                                zoomScale: zoomScale,
+                                panOffset: panOffset
+                            ) else { return }
+                            guard model.phase == .connected else {
+                                model.showNotice("当前未连接到电脑，正在尝试重连…", duration: 3.0)
+                                model.handleAppBecameActive()
+                                return
+                            }
+                            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                            triggerRipple(at: pt)
+                            model.sendMouse(kind: "click", nx: Double(norm.x), ny: Double(norm.y), button: "right")
+                        },
+                        onWheel: { delta in
+                            guard model.phase == .connected else { return }
+                            model.sendMouse(kind: "wheel", delta: delta)
+                        }
+                    )
+                    .frame(width: containerSize.width, height: containerSize.height)
+
+                    if zoomScale > 1.05 {
+                        Button {
+                            UISelectionFeedbackGenerator().selectionChanged()
+                            withAnimation(.spring(duration: 0.25)) {
+                                zoomScale = 1.0
+                                panOffset = .zero
+                            }
+                        } label: {
+                            Text("1:1")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 10)
+                                .frame(height: 28)
+                                .background(.ultraThinMaterial, in: Capsule())
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                        .padding(10)
                     }
                 } else {
                     VStack(spacing: 10) {
@@ -238,6 +265,8 @@ struct DesktopCanvasStage: View {
                     }
                 }
             }
+            .frame(width: containerSize.width, height: containerSize.height)
+            .clipped()
         }
         .clipShape(RoundedRectangle(cornerRadius: isFullscreen ? 0 : 10, style: .continuous))
         .padding(.horizontal, isFullscreen ? 0 : 12)
@@ -259,6 +288,9 @@ struct ManualGlassPad: View {
     @State private var fnMode = false
     @State private var activeMods: Set<String> = []
     @State private var lastDrag: CGPoint?
+    @State private var dragStartPoint: CGPoint?
+    @State private var dragStartTime: Date?
+    @State private var dragMoved: CGFloat = 0
 
     private let row1 = [("Esc", 0x1B), ("1", 0x31), ("2", 0x32), ("3", 0x33), ("4", 0x34), ("5", 0x35), ("6", 0x36), ("7", 0x37), ("8", 0x38), ("9", 0x39), ("0", 0x30), ("⌫", 0x08)]
     private let row1Fn = [("Esc", 0x1B), ("F1", 0x70), ("F2", 0x71), ("F3", 0x72), ("F4", 0x73), ("F5", 0x74), ("F6", 0x75), ("F7", 0x76), ("F8", 0x77), ("F9", 0x78), ("F10", 0x79), ("Del", 0x2E)]
@@ -312,21 +344,38 @@ struct ManualGlassPad: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .contentShape(Rectangle())
-            .onTapGesture {
-                UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                model.sendMouse(kind: "click", button: "left")
-            }
             .gesture(
-                DragGesture(minimumDistance: 1)
+                DragGesture(minimumDistance: 0)
                     .onChanged { v in
-                        if let prev = lastDrag {
+                        if dragStartPoint == nil {
+                            dragStartPoint = v.startLocation
+                            dragStartTime = Date()
+                            dragMoved = 0
+                            lastDrag = v.location
+                            return
+                        }
+                        if let start = dragStartPoint {
+                            let dist = hypot(v.location.x - start.x, v.location.y - start.y)
+                            dragMoved = max(dragMoved, dist)
+                        }
+                        if dragMoved >= 4, let prev = lastDrag {
                             let dx = (v.location.x - prev.x) * model.touchpadSensitivity
                             let dy = (v.location.y - prev.y) * model.touchpadSensitivity
                             model.sendMouse(kind: "move_rel", dx: dx, dy: dy)
                         }
                         lastDrag = v.location
                     }
-                    .onEnded { _ in lastDrag = nil }
+                    .onEnded { _ in
+                        let elapsed = Date().timeIntervalSince(dragStartTime ?? Date())
+                        if dragMoved < 7 && elapsed < 0.30 {
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            model.sendMouse(kind: "click", button: "left")
+                        }
+                        dragStartPoint = nil
+                        dragStartTime = nil
+                        dragMoved = 0
+                        lastDrag = nil
+                    }
             )
 
             // 触摸板底部操作键
@@ -402,6 +451,214 @@ struct ManualGlassPad: View {
         UISelectionFeedbackGenerator().selectionChanged()
         model.sendKey(vk: vk, modifiers: Array(activeMods))
         activeMods.removeAll()
+    }
+}
+
+private enum CanvasGeometry {
+    static func fittedRect(imageSize: CGSize, in containerSize: CGSize) -> CGRect {
+        guard imageSize.width > 0, imageSize.height > 0,
+              containerSize.width > 0, containerSize.height > 0 else {
+            return CGRect(origin: .zero, size: containerSize)
+        }
+        let scale = min(containerSize.width / imageSize.width, containerSize.height / imageSize.height)
+        let w = imageSize.width * scale
+        let h = imageSize.height * scale
+        return CGRect(
+            x: (containerSize.width - w) * 0.5,
+            y: (containerSize.height - h) * 0.5,
+            width: w,
+            height: h
+        )
+    }
+
+    static func clampedPan(
+        _ proposed: CGSize,
+        zoomScale: CGFloat,
+        fittedRect: CGRect,
+        containerSize: CGSize
+    ) -> CGSize {
+        guard zoomScale > 1.01 else { return .zero }
+        let maxX = max(0, (fittedRect.width * zoomScale - containerSize.width) * 0.5)
+        let maxY = max(0, (fittedRect.height * zoomScale - containerSize.height) * 0.5)
+        return CGSize(
+            width: proposed.width.clamped(to: -maxX...maxX),
+            height: proposed.height.clamped(to: -maxY...maxY)
+        )
+    }
+
+    static func normalizedPoint(
+        for containerPoint: CGPoint,
+        fittedRect: CGRect,
+        containerSize: CGSize,
+        zoomScale: CGFloat,
+        panOffset: CGSize,
+        edgeTolerance: CGFloat = 12
+    ) -> CGPoint? {
+        guard fittedRect.width > 0, fittedRect.height > 0 else { return nil }
+        let cx = containerSize.width * 0.5
+        let cy = containerSize.height * 0.5
+        let safeZoom = max(0.01, zoomScale)
+        let unscaledX = (containerPoint.x - panOffset.width - cx) / safeZoom + cx
+        let unscaledY = (containerPoint.y - panOffset.height - cy) / safeZoom + cy
+
+        let expanded = fittedRect.insetBy(dx: -edgeTolerance, dy: -edgeTolerance)
+        guard expanded.contains(CGPoint(x: unscaledX, y: unscaledY)) else { return nil }
+
+        let nx = ((unscaledX - fittedRect.minX) / fittedRect.width).clamped(to: 0...1)
+        let ny = ((unscaledY - fittedRect.minY) / fittedRect.height).clamped(to: 0...1)
+        return CGPoint(x: nx, y: ny)
+    }
+
+    static func viewPoint(
+        for normalized: CGPoint,
+        fittedRect: CGRect,
+        containerSize: CGSize,
+        zoomScale: CGFloat,
+        panOffset: CGSize
+    ) -> CGPoint {
+        let baseX = fittedRect.minX + normalized.x.clamped(to: 0...1) * fittedRect.width
+        let baseY = fittedRect.minY + normalized.y.clamped(to: 0...1) * fittedRect.height
+        let cx = containerSize.width * 0.5
+        let cy = containerSize.height * 0.5
+        return CGPoint(
+            x: (baseX - cx) * zoomScale + cx + panOffset.width,
+            y: (baseY - cy) * zoomScale + cy + panOffset.height
+        )
+    }
+}
+
+private struct CanvasGestureOverlay: UIViewRepresentable {
+    let containerSize: CGSize
+    let imageSize: CGSize
+    @Binding var zoomScale: CGFloat
+    @Binding var panOffset: CGSize
+    let onTap: (CGPoint) -> Void
+    let onLongPress: (CGPoint) -> Void
+    let onWheel: (Int) -> Void
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(parent: self)
+    }
+
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView()
+        view.backgroundColor = .clear
+        view.isMultipleTouchEnabled = true
+
+        let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleTap(_:)))
+        tap.cancelsTouchesInView = false
+
+        let longPress = UILongPressGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleLongPress(_:)))
+        longPress.minimumPressDuration = 0.45
+
+        let pinch = UIPinchGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handlePinch(_:)))
+        pinch.delegate = context.coordinator
+
+        let pan = UIPanGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handlePan(_:)))
+        pan.maximumNumberOfTouches = 1
+        pan.delegate = context.coordinator
+
+        view.addGestureRecognizer(tap)
+        view.addGestureRecognizer(longPress)
+        view.addGestureRecognizer(pinch)
+        view.addGestureRecognizer(pan)
+        return view
+    }
+
+    func updateUIView(_ uiView: UIView, context: Context) {
+        context.coordinator.parent = self
+    }
+
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        var parent: CanvasGestureOverlay
+        private var pinchStartZoom: CGFloat = 1.0
+        private var panStartOffset: CGSize = .zero
+        private var wheelAccum: CGFloat = 0
+
+        init(parent: CanvasGestureOverlay) {
+            self.parent = parent
+        }
+
+        func gestureRecognizer(
+            _ gestureRecognizer: UIGestureRecognizer,
+            shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
+        ) -> Bool {
+            if gestureRecognizer is UIPinchGestureRecognizer || otherGestureRecognizer is UIPinchGestureRecognizer {
+                return true
+            }
+            return false
+        }
+
+        @objc func handleTap(_ gr: UITapGestureRecognizer) {
+            guard gr.state == .ended else { return }
+            parent.onTap(gr.location(in: gr.view))
+        }
+
+        @objc func handleLongPress(_ gr: UILongPressGestureRecognizer) {
+            guard gr.state == .began else { return }
+            parent.onLongPress(gr.location(in: gr.view))
+        }
+
+        @objc func handlePinch(_ gr: UIPinchGestureRecognizer) {
+            let fitRect = CanvasGeometry.fittedRect(imageSize: parent.imageSize, in: parent.containerSize)
+            switch gr.state {
+            case .began:
+                pinchStartZoom = parent.zoomScale
+            case .changed:
+                let nextZoom = (pinchStartZoom * gr.scale).clamped(to: 1.0...4.0)
+                parent.zoomScale = nextZoom
+                parent.panOffset = CanvasGeometry.clampedPan(
+                    parent.panOffset,
+                    zoomScale: nextZoom,
+                    fittedRect: fitRect,
+                    containerSize: parent.containerSize
+                )
+            case .ended, .cancelled, .failed:
+                if parent.zoomScale <= 1.05 {
+                    withAnimation(.spring(duration: 0.25)) {
+                        parent.zoomScale = 1.0
+                        parent.panOffset = .zero
+                    }
+                }
+            default:
+                break
+            }
+        }
+
+        @objc func handlePan(_ gr: UIPanGestureRecognizer) {
+            let fitRect = CanvasGeometry.fittedRect(imageSize: parent.imageSize, in: parent.containerSize)
+            let translation = gr.translation(in: gr.view)
+            switch gr.state {
+            case .began:
+                panStartOffset = parent.panOffset
+                wheelAccum = 0
+            case .changed:
+                if parent.zoomScale > 1.05 {
+                    let proposed = CGSize(
+                        width: panStartOffset.width + translation.x,
+                        height: panStartOffset.height + translation.y
+                    )
+                    parent.panOffset = CanvasGeometry.clampedPan(
+                        proposed,
+                        zoomScale: parent.zoomScale,
+                        fittedRect: fitRect,
+                        containerSize: parent.containerSize
+                    )
+                } else {
+                    let deltaY = translation.y - wheelAccum
+                    if abs(deltaY) >= 10 {
+                        let steps = Int(deltaY / 10)
+                        wheelAccum += CGFloat(steps) * 10
+                        // 手指上滑 deltaY < 0 -> 滚轮向下（负值）；下滑 deltaY > 0 -> 滚轮向上（正值）
+                        parent.onWheel(steps * 120)
+                    }
+                }
+            case .ended, .cancelled, .failed:
+                wheelAccum = 0
+            default:
+                break
+            }
+        }
     }
 }
 
