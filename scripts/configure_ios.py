@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""为自动生成的 iOS 工程注入权限描述、显示名称、最低系统版本与黑色小鲸鱼图标。"""
+"""为自动生成的 Sunbeam iOS 工程注入权限描述、显示名称、最低系统版本与几何晴束图标。"""
 
 import json
+import math
 import os
 from pathlib import Path
 import plistlib
@@ -13,18 +14,6 @@ import sys
 import zlib
 
 MIN_IOS_VERSION = "15.0"
-
-# 与 Flutter 端 DshBrandMark 一致的三次贝塞尔轮廓点（归一化到 0..1）
-_WHALE_CUBICS = [
-    ((0.14, 0.54), (0.12, 0.30), (0.34, 0.20), (0.56, 0.24)),
-    ((0.56, 0.24), (0.72, 0.27), (0.80, 0.42), (0.82, 0.52)),
-    ((0.82, 0.52), (0.87, 0.46), (0.94, 0.38), (0.94, 0.30)),
-    ((0.94, 0.30), (0.90, 0.34), (0.85, 0.36), (0.82, 0.34)),
-    ((0.82, 0.34), (0.85, 0.25), (0.90, 0.20), (0.96, 0.20)),
-    ((0.96, 0.20), (0.95, 0.36), (0.90, 0.54), (0.80, 0.64)),
-    ((0.80, 0.64), (0.68, 0.78), (0.40, 0.82), (0.22, 0.72)),
-    ((0.22, 0.72), (0.15, 0.68), (0.14, 0.60), (0.14, 0.54)),
-]
 
 _IOS_ICON_SPECS = [
     ("20x20", "iphone", "2x", 40),
@@ -58,29 +47,6 @@ def _parse_version(ver: str) -> tuple[int, ...]:
     return tuple(parts)
 
 
-def _sample_whale_polygon(scale: float, offset_x: float, offset_y: float) -> list[tuple[float, float]]:
-    pts: list[tuple[float, float]] = []
-    steps = 24
-    for p0, p1, p2, p3 in _WHALE_CUBICS:
-        for i in range(steps):
-            t = i / steps
-            u = 1.0 - t
-            x = (
-                (u**3) * p0[0]
-                + 3 * (u**2) * t * p1[0]
-                + 3 * u * (t**2) * p2[0]
-                + (t**3) * p3[0]
-            )
-            y = (
-                (u**3) * p0[1]
-                + 3 * (u**2) * t * p1[1]
-                + 3 * u * (t**2) * p2[1]
-                + (t**3) * p3[1]
-            )
-            pts.append((offset_x + x * scale, offset_y + y * scale))
-    return pts
-
-
 def _write_png_rgb(path: Path, width: int, height: int, rgb_rows: list[bytes]) -> None:
     def chunk(tag: bytes, data: bytes) -> bytes:
         crc = zlib.crc32(tag + data) & 0xFFFFFFFF
@@ -97,72 +63,89 @@ def _write_png_rgb(path: Path, width: int, height: int, rgb_rows: list[bytes]) -
     path.write_bytes(png)
 
 
-def _generate_black_whale_icon_1024(out_path: Path) -> None:
-    """在 1024x1024 纯白底上以 2x2 超采样绘制居中的黑色小鲸鱼图标。"""
+def _lerp(a: float, b: float, t: float) -> float:
+    return a + (b - a) * t
+
+
+def _generate_sunbeam_icon_1024(out_path: Path) -> None:
+    """生成 1024x1024 深空底 + 琥珀金几何聚焦晴束（Sunbeam）图标。"""
     size = 1024
-    sub = 2
-    grid = size * sub
+    bg_top = (14, 17, 24)
+    bg_bot = (24, 30, 44)
+    accent_a = (251, 191, 36)  # 晴金 #FBBF24
+    accent_b = (249, 115, 22)  # 琥珀 #F97316
+    core_white = (255, 251, 235)
 
-    # 将 0..1 的鲸鱼图形居中并占满约 68% 视觉区域
-    icon_span = grid * 0.68
-    offset = (grid - icon_span) * 0.5
-    poly = _sample_whale_polygon(icon_span, offset, offset)
-    n = len(poly)
-
-    eye_cx = offset + 0.30 * icon_span
-    eye_cy = offset + 0.48 * icon_span
-    eye_r2 = (0.055 * icon_span) ** 2
-
-    min_y = max(0, int(min(p[1] for p in poly)) - 2)
-    max_y = min(grid - 1, int(max(p[1] for p in poly)) + 2)
-
-    # 预计算每一条超采样扫描线的多边形内部掩码（1 字节/像素，0=白, 1=黑）
-    mask = bytearray(grid * grid)
-    for y in range(min_y, max_y + 1):
-        sy = y + 0.5
-        xs: list[float] = []
-        j = n - 1
-        for i in range(n):
-            xi, yi = poly[i]
-            xj, yj = poly[j]
-            if (yi > sy) != (yj > sy):
-                x_int = (xj - xi) * (sy - yi) / (yj - yi) + xi
-                xs.append(x_int)
-            j = i
-        if not xs:
-            continue
-        xs.sort()
-        row_base = y * grid
-        for k in range(0, len(xs) - 1, 2):
-            x0 = max(0, int(xs[k] + 0.5))
-            x1 = min(grid, int(xs[k + 1] + 0.5))
-            for x in range(x0, x1):
-                dx = (x + 0.5) - eye_cx
-                dy = sy - eye_cy
-                if dx * dx + dy * dy > eye_r2:
-                    mask[row_base + x] = 1
-
-    # 下采样为 1024x1024 RGB（#FFFFFF 背景 + #181A1F 鲸鱼主体）
-    bg_r, bg_g, bg_b = 255, 255, 255
-    fg_r, fg_g, fg_b = 24, 26, 31
+    cx = size * 0.5
+    cy = size * 0.5
+    ray_origin_x = size * 0.24
+    ray_origin_y = size * 0.24
+    screen_cx = size * 0.62
+    screen_cy = size * 0.62
 
     rows: list[bytes] = []
     for y in range(size):
-        r0 = (y * 2) * grid
-        r1 = (y * 2 + 1) * grid
+        vy = y / (size - 1)
+        br = _lerp(bg_top[0], bg_bot[0], vy)
+        bg = _lerp(bg_top[1], bg_bot[1], vy)
+        bb = _lerp(bg_top[2], bg_bot[2], vy)
         row = bytearray(size * 3)
         for x in range(size):
-            x2 = x * 2
-            cov = mask[r0 + x2] + mask[r0 + x2 + 1] + mask[r1 + x2] + mask[r1 + x2 + 1]
-            if cov == 0:
-                row[x * 3 : x * 3 + 3] = bytes((bg_r, bg_g, bg_b))
-            elif cov == 4:
-                row[x * 3 : x * 3 + 3] = bytes((fg_r, fg_g, fg_b))
-            else:
-                inv = 4 - cov
-                row[x * 3] = (fg_r * cov + bg_r * inv) // 4
-                row[x * 3 + 1] = (fg_g * cov + bg_g * inv) // 4
-                row[x * 3 + 2] = (fg_b * cov + bg_b * inv) // 4
+            r, g, b = br, bg, bb
+
+            # 柔和光晕背景
+            dx_c = x - cx
+            dy_c = y - cy
+            d_c = math.hypot(dx_c, dy_c) / size
+            glow = max(0.0, 1.0 - d_c * 2.1) ** 2.6 * 0.28
+            if glow > 0:
+                r = _lerp(r, accent_b[0], glow)
+                g = _lerp(g, accent_b[1], glow)
+                b = _lerp(b, accent_b[2], glow)
+
+            # 右下目标视窗圆角方框轮廓（表达“直达桌面窗口”）
+            sx = abs(x - screen_cx) - size * 0.19
+            sy = abs(y - screen_cy) - size * 0.15
+            rad = size * 0.055
+            qx = max(sx + rad, 0.0)
+            qy = max(sy + rad, 0.0)
+            sdf_box = math.hypot(qx, qy) + min(max(sx + rad, sy + rad), 0.0) - rad
+            if -size * 0.022 <= sdf_box <= size * 0.008:
+                t = max(0.0, min(1.0, (x + y) / (size * 1.6)))
+                r = _lerp(accent_a[0], accent_b[0], t)
+                g = _lerp(accent_a[1], accent_b[1], t)
+                b = _lerp(accent_a[2], accent_b[2], t)
+
+            # 主聚焦光束（从左上角射入右下视窗中心）
+            vx = x - ray_origin_x
+            vy_ray = y - ray_origin_y
+            proj = (vx + vy_ray) * 0.70710678
+            perp = abs(vx - vy_ray) * 0.70710678
+            beam_len = size * 0.56
+            if 0.0 <= proj <= beam_len:
+                u = proj / beam_len
+                half_w = _lerp(size * 0.018, size * 0.135, u)
+                if perp <= half_w:
+                    edge = max(0.0, min(1.0, (half_w - perp) / max(1.0, size * 0.012)))
+                    alpha = (0.95 - u * 0.35) * edge
+                    cr = _lerp(core_white[0], accent_a[0], u * 0.7)
+                    cg = _lerp(core_white[1], accent_a[1], u * 0.85)
+                    cb = _lerp(core_white[2], accent_b[2], u)
+                    r = _lerp(r, cr, alpha)
+                    g = _lerp(g, cg, alpha)
+                    b = _lerp(b, cb, alpha)
+
+            # 左上角信标太阳原点
+            d_o = math.hypot(x - ray_origin_x, y - ray_origin_y)
+            if d_o <= size * 0.075:
+                edge = max(0.0, min(1.0, (size * 0.075 - d_o) / 4.0))
+                r = _lerp(r, core_white[0], edge)
+                g = _lerp(g, core_white[1], edge)
+                b = _lerp(b, core_white[2], edge)
+
+            row[x * 3] = max(0, min(255, int(r)))
+            row[x * 3 + 1] = max(0, min(255, int(g)))
+            row[x * 3 + 2] = max(0, min(255, int(b)))
         rows.append(bytes(row))
 
     _write_png_rgb(out_path, size, size, rows)
@@ -176,7 +159,7 @@ def configure_app_icon(ios_dir: Path) -> None:
 
     appicon_dir.mkdir(parents=True, exist_ok=True)
     master = appicon_dir / "Icon-App-1024x1024@1x.png"
-    _generate_black_whale_icon_1024(master)
+    _generate_sunbeam_icon_1024(master)
 
     sips_path = shutil.which("sips")
     images_meta = []
@@ -211,7 +194,7 @@ def configure_app_icon(ios_dir: Path) -> None:
         json.dumps(contents, indent=2) + os.linesep,
         encoding="utf-8",
     )
-    print(f"[configure_ios] 已生成白底黑色小鲸鱼 AppIcon: {appicon_dir}")
+    print(f"[configure_ios] 已生成 Sunbeam AppIcon: {appicon_dir}")
 
 
 def configure_info_plist(plist_path: Path) -> None:
@@ -221,14 +204,13 @@ def configure_info_plist(plist_path: Path) -> None:
     with plist_path.open("rb") as f:
         data = plistlib.load(f)
 
-    data["CFBundleDisplayName"] = "Dsh Sunlit"
+    data["CFBundleDisplayName"] = "Sunbeam"
     data["CADisableMinimumFrameDurationOnPhone"] = True
-    data["NSCameraUsageDescription"] = (
-        "用于扫描 Windows 桌面端 DSH Remote 插件显示的配对二维码"
-    )
-    data["NSLocalNetworkUsageDescription"] = (
-        "用于发现并直连局域网内的桌面端 DSH 主机"
-    )
+    data["NSCameraUsageDescription"] = "用于扫描 Windows 桌面伴侣显示的配对二维码"
+    data["NSLocalNetworkUsageDescription"] = "用于自动发现并直连局域网内的 Sunbeam 桌面伴侣"
+    data["NSBonjourServices"] = ["_sunbeam._tcp"]
+    data["NSMicrophoneUsageDescription"] = "用于长按语音输入（Hold-to-Speak）将指令转为可编辑草稿"
+    data["NSSpeechRecognitionUsageDescription"] = "用于调用系统原生语音识别将语音实时转写为文本草稿"
     data["ITSAppUsesNonExemptEncryption"] = False
 
     with plist_path.open("wb") as f:

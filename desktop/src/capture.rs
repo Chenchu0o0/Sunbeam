@@ -1,0 +1,315 @@
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
+
+use crate::protocol::{QualityPreset, WindowInfo, TARGET_PRIMARY_DESKTOP};
+
+/// 快速采样帧哈希防抖：画面无变化时不重复推送 JPEG
+pub fn frame_fingerprint(bgra_bytes: &[u8]) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    let len = bgra_bytes.len();
+    len.hash(&mut hasher);
+    if len > 0 {
+        let step = (len / 2048).max(4);
+        let mut idx = 0usize;
+        while idx < len {
+            bgra_bytes[idx].hash(&mut hasher);
+            idx += step;
+        }
+    }
+    hasher.finish()
+}
+
+/// 将 BGRA 原始像素缩放并编码为 JPEG
+pub fn encode_bgra_to_jpeg(
+    bgra: &[u8],
+    width: u32,
+    height: u32,
+    quality: QualityPreset,
+) -> Option<Vec<u8>> {
+    if width == 0 || height == 0 || bgra.len() < (width * height * 4) as usize {
+        return None;
+    }
+    let mut rgb = Vec::with_capacity((width * height * 3) as usize);
+    for px in bgra.chunks_exact(4).take((width * height) as usize) {
+        rgb.push(px[2]); // R
+        rgb.push(px[1]); // G
+        rgb.push(px[0]); // B
+    }
+    let img = image::RgbImage::from_raw(width, height, rgb)?;
+    let max_w = quality.max_width();
+    let resized = if width > max_w {
+        let target_h = ((height as f64) * (max_w as f64 / width as f64)).round().max(1.0) as u32;
+        image::imageops::resize(&img, max_w, target_h, image::imageops::FilterType::Triangle)
+    } else {
+        img
+    };
+
+    let mut out = Vec::new();
+    let mut encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, quality.jpeg_quality());
+    encoder
+        .encode(
+            resized.as_raw(),
+            resized.width(),
+            resized.height(),
+            image::ExtendedColorType::Rgb8,
+        )
+        .ok()?;
+    Some(out)
+}
+
+#[cfg(windows)]
+mod win_impl {
+    use super::*;
+    use std::ffi::OsString;
+    use std::os::windows::ffi::OsStringExt;
+    use std::path::Path;
+    use windows::core::PWSTR;
+    use windows::Win32::Foundation::{BOOL, CloseHandle, HWND, LPARAM, RECT};
+    use windows::Win32::Graphics::Gdi::{
+        BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetDC,
+        GetDIBits, ReleaseDC, SelectObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS,
+        SRCCOPY,
+    };
+    use windows::Win32::Storage::Xps::{PrintWindow, PRINT_WINDOW_FLAGS};
+    use windows::Win32::System::Threading::{
+        OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
+        PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::{
+        EnumWindows, GetSystemMetrics, GetWindowRect, GetWindowTextLengthW, GetWindowTextW,
+        GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible, SM_CXSCREEN, SM_CYSCREEN,
+    };
+
+    const PW_RENDERFULLCONTENT: u32 = 2;
+
+    fn process_name_for_pid(pid: u32) -> String {
+        unsafe {
+            let Ok(handle) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
+                return String::new();
+            };
+            let mut buf = [0u16; 260];
+            let mut size = buf.len() as u32;
+            let ok = QueryFullProcessImageNameW(
+                handle,
+                PROCESS_NAME_WIN32,
+                PWSTR(buf.as_mut_ptr()),
+                &mut size,
+            )
+            .is_ok();
+            let _ = CloseHandle(handle);
+            if !ok {
+                return String::new();
+            }
+            let full = OsString::from_wide(&buf[..size as usize]);
+            Path::new(&full)
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_default()
+        }
+    }
+
+    unsafe extern "system" fn enum_windows_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
+        let out = &mut *(lparam.0 as *mut Vec<WindowInfo>);
+        if !IsWindowVisible(hwnd).as_bool() || IsIconic(hwnd).as_bool() {
+            return BOOL(1);
+        }
+        let title_len = GetWindowTextLengthW(hwnd);
+        if title_len <= 0 {
+            return BOOL(1);
+        }
+        let mut rect = RECT::default();
+        if GetWindowRect(hwnd, &mut rect).is_err() {
+            return BOOL(1);
+        }
+        let width = rect.right - rect.left;
+        let height = rect.bottom - rect.top;
+        if width < 120 || height < 80 {
+            return BOOL(1);
+        }
+        let mut title_buf = vec![0u16; (title_len + 1) as usize];
+        let copied = GetWindowTextW(hwnd, &mut title_buf);
+        let title = String::from_utf16_lossy(&title_buf[..copied as usize]).trim().to_string();
+        if title.is_empty() || title == "Program Manager" || title == "Settings" {
+            return BOOL(1);
+        }
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        let process_name = process_name_for_pid(pid);
+        out.push(WindowInfo {
+            id: (hwnd.0 as isize).to_string(),
+            title,
+            process_name,
+            width,
+            height,
+            is_desktop: false,
+        });
+        BOOL(1)
+    }
+
+    pub fn list_windows() -> Vec<WindowInfo> {
+        let (sw, sh) = unsafe { (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)) };
+        let mut windows = vec![WindowInfo {
+            id: TARGET_PRIMARY_DESKTOP.to_string(),
+            title: "全桌面（主显示器）".to_string(),
+            process_name: "Desktop".to_string(),
+            width: sw,
+            height: sh,
+            is_desktop: true,
+        }];
+        let mut app_windows: Vec<WindowInfo> = Vec::new();
+        unsafe {
+            let _ = EnumWindows(
+                Some(enum_windows_proc),
+                LPARAM(&mut app_windows as *mut _ as isize),
+            );
+        }
+        windows.extend(app_windows);
+        windows
+    }
+
+    pub fn capture_target_bgra(target: &str) -> Option<(Vec<u8>, u32, u32)> {
+        if target == TARGET_PRIMARY_DESKTOP {
+            return capture_primary_desktop();
+        }
+        let raw = target.parse::<isize>().ok()?;
+        let hwnd = HWND(raw as *mut _);
+        capture_window_bgra(hwnd)
+    }
+
+    fn capture_primary_desktop() -> Option<(Vec<u8>, u32, u32)> {
+        unsafe {
+            let width = GetSystemMetrics(SM_CXSCREEN);
+            let height = GetSystemMetrics(SM_CYSCREEN);
+            if width <= 0 || height <= 0 {
+                return None;
+            }
+            let hdc_screen = GetDC(HWND::default());
+            if hdc_screen.0.is_null() {
+                return None;
+            }
+            let hdc_mem = CreateCompatibleDC(hdc_screen);
+            let hbm = CreateCompatibleBitmap(hdc_screen, width, height);
+            let old = SelectObject(hdc_mem, hbm);
+            let ok = BitBlt(hdc_mem, 0, 0, width, height, hdc_screen, 0, 0, SRCCOPY).is_ok();
+            let result = if ok {
+                read_dib_bgra(hdc_mem, hbm, width, height)
+            } else {
+                None
+            };
+            SelectObject(hdc_mem, old);
+            let _ = DeleteObject(hbm);
+            let _ = DeleteDC(hdc_mem);
+            ReleaseDC(HWND::default(), hdc_screen);
+            result
+        }
+    }
+
+    fn capture_window_bgra(hwnd: HWND) -> Option<(Vec<u8>, u32, u32)> {
+        unsafe {
+            if !IsWindow(hwnd).as_bool() || IsIconic(hwnd).as_bool() {
+                return None;
+            }
+            let mut rect = RECT::default();
+            GetWindowRect(hwnd, &mut rect).ok()?;
+            let width = rect.right - rect.left;
+            let height = rect.bottom - rect.top;
+            if width <= 0 || height <= 0 {
+                return None;
+            }
+            let hdc_win = GetDC(hwnd);
+            if hdc_win.0.is_null() {
+                return None;
+            }
+            let hdc_mem = CreateCompatibleDC(hdc_win);
+            let hbm = CreateCompatibleBitmap(hdc_win, width, height);
+            let old = SelectObject(hdc_mem, hbm);
+            let ok = PrintWindow(hwnd, hdc_mem, PRINT_WINDOW_FLAGS(PW_RENDERFULLCONTENT)).as_bool()
+                || BitBlt(hdc_mem, 0, 0, width, height, hdc_win, 0, 0, SRCCOPY).is_ok();
+            let result = if ok {
+                read_dib_bgra(hdc_mem, hbm, width, height)
+            } else {
+                None
+            };
+            SelectObject(hdc_mem, old);
+            let _ = DeleteObject(hbm);
+            let _ = DeleteDC(hdc_mem);
+            ReleaseDC(hwnd, hdc_win);
+            result
+        }
+    }
+
+    unsafe fn read_dib_bgra(
+        hdc: windows::Win32::Graphics::Gdi::HDC,
+        hbm: windows::Win32::Graphics::Gdi::HBITMAP,
+        width: i32,
+        height: i32,
+    ) -> Option<(Vec<u8>, u32, u32)> {
+        let mut bi = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: width,
+                biHeight: -height, // top-down
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB.0,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut buf = vec![0u8; (width * height * 4) as usize];
+        let lines = GetDIBits(
+            hdc,
+            hbm,
+            0,
+            height as u32,
+            Some(buf.as_mut_ptr() as *mut _),
+            &mut bi,
+            DIB_RGB_COLORS,
+        );
+        if lines == 0 {
+            return None;
+        }
+        Some((buf, width as u32, height as u32))
+    }
+}
+
+#[cfg(windows)]
+pub use win_impl::{capture_target_bgra, list_windows};
+
+#[cfg(not(windows))]
+pub fn list_windows() -> Vec<WindowInfo> {
+    vec![WindowInfo {
+        id: TARGET_PRIMARY_DESKTOP.to_string(),
+        title: "全桌面（主显示器）".to_string(),
+        process_name: "Desktop".to_string(),
+        width: 1920,
+        height: 1080,
+        is_desktop: true,
+    }]
+}
+
+#[cfg(not(windows))]
+pub fn capture_target_bgra(_target: &str) -> Option<(Vec<u8>, u32, u32)> {
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn frame_fingerprint_detects_change() {
+        let a = vec![10u8; 4096];
+        let mut b = a.clone();
+        assert_eq!(frame_fingerprint(&a), frame_fingerprint(&b));
+        b[128] = 250;
+        assert_ne!(frame_fingerprint(&a), frame_fingerprint(&b));
+    }
+
+    #[test]
+    fn encodes_valid_jpeg() {
+        let bgra = vec![200u8; 64 * 64 * 4];
+        let jpeg = encode_bgra_to_jpeg(&bgra, 64, 64, QualityPreset::Eco).unwrap();
+        assert!(jpeg.starts_with(&[0xFF, 0xD8]));
+    }
+}

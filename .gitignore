@@ -24,5 +24,12 @@ ios/**/*.pbxuser
 ios/**/*.perspective
 ios/**/*.xcworkspace/xcuserdata
 
+# Rust desktop companion
+desktop/target/
+
+# Python
+__pycache__/
+*.pyc
+
 # General
 *.log

@@ -5,11 +5,6 @@ on:
     branches: [main, master]
   pull_request:
   workflow_dispatch:
-    inputs:
-      dsh_go_ref:
-        description: "dsh-Go 仓库分支、标签或 commit（用于提供 dsh_client 与 dsh_remote）"
-        required: false
-        default: "fdf6df6102670e0d2b4a087beb07dce77f8d180b"
 
 permissions:
   contents: read
@@ -24,19 +19,8 @@ jobs:
     timeout-minutes: 45
 
     steps:
-      - name: Checkout dsh-sunlit
+      - name: Checkout Sunbeam
         uses: actions/checkout@v4
-        with:
-          path: dsh-sunlit
-
-      - name: Checkout dsh-Go packages
-        uses: actions/checkout@v4
-        with:
-          repository: ccch1mneyyy/dsh-Go
-          ref: ${{ inputs.dsh_go_ref || 'fdf6df6102670e0d2b4a087beb07dce77f8d180b' }}
-          path: dsh-Go-repo
-          sparse-checkout: |
-            packages
 
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
@@ -46,45 +30,38 @@ jobs:
           cache: true
 
       - name: Generate iOS project if missing
-        working-directory: dsh-sunlit
         run: |
           if [ ! -d "ios/Runner.xcodeproj" ]; then
             rm -f ios/Runner/GeneratedPluginRegistrant.swift
-            flutter create --platforms=ios --org com.dsh --project-name dsh_sunlit .
+            flutter create --platforms=ios --org com.sunbeam --project-name sunbeam .
           fi
 
-      - name: Configure iOS permissions and deployment target
-        working-directory: dsh-sunlit
+      - name: Configure iOS permissions, icon and deployment target
         run: python3 scripts/configure_ios.py
 
       - name: Install dependencies
-        working-directory: dsh-sunlit
         run: flutter pub get
 
       - name: Analyze Dart code
-        working-directory: dsh-sunlit
         run: flutter analyze
 
       - name: Run Flutter tests
-        working-directory: dsh-sunlit
         run: flutter test
 
       - name: Build unsigned iOS app
-        working-directory: dsh-sunlit
         run: flutter build ios --release --no-codesign
 
       - name: Package unsigned IPA
-        working-directory: dsh-sunlit
         run: |
-          rm -rf build/ipa Payload DshSunlit-unsigned.ipa
+          rm -rf build/ipa Payload Sunbeam-unsigned.ipa
           mkdir -p Payload
           cp -R build/ios/iphoneos/Runner.app Payload/Runner.app
-          zip -qry DshSunlit-unsigned.ipa Payload
-          ls -lh DshSunlit-unsigned.ipa
+          zip -qry Sunbeam-unsigned.ipa Payload
+          ls -lh Sunbeam-unsigned.ipa
 
       - name: Upload unsigned IPA artifact
         uses: actions/upload-artifact@v4
         with:
-          name: DshSunlit-unsigned-ipa
-          path: dsh-sunlit/DshSunlit-unsigned.ipa
+          name: Sunbeam-unsigned-ipa
+          path: Sunbeam-unsigned.ipa
           retention-days: 14

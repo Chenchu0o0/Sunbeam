@@ -1,30 +1,40 @@
-import 'package:dsh_remote/dsh_remote.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
-import 'package:dsh_sunlit/app.dart';
-import 'package:dsh_sunlit/data/account_service.dart';
-import 'package:dsh_sunlit/data/theme_controller.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:sunbeam/app.dart';
+import 'package:sunbeam/data/draft_history_store.dart';
+import 'package:sunbeam/data/host_manager.dart';
+import 'package:sunbeam/data/secret_store.dart';
+import 'package:sunbeam/data/theme_controller.dart';
+import 'package:sunbeam/data/voice_input_service.dart';
 
 void main() {
-  testWidgets('Dsh Sunlit renders DeepSeek Harness workspace',
+  testWidgets('Sunbeam renders disconnected home screen',
       (WidgetTester tester) async {
+    SharedPreferences.setMockInitialValues({});
     final store = MemorySecretStore();
-    final accountService = AccountService.instance;
-    final themeController = ThemeController.instance;
-    await accountService.initialize(secretStore: store);
-    await themeController.initialize(secretStore: store);
+    final manager = HostManager.instance;
+    final theme = ThemeController.instance;
+    final drafts = DraftHistoryStore.instance;
+    final voice = VoiceInputService.instance;
+
+    await manager.initialize(secretStore: store, startDiscovery: false);
+    await theme.initialize(secretStore: store);
+    await drafts.initialize();
 
     await tester.pumpWidget(
       MultiProvider(
         providers: [
-          ChangeNotifierProvider<AccountService>.value(value: accountService),
-          ChangeNotifierProvider<ThemeController>.value(value: themeController),
+          ChangeNotifierProvider<HostManager>.value(value: manager),
+          ChangeNotifierProvider<ThemeController>.value(value: theme),
+          ChangeNotifierProvider<DraftHistoryStore>.value(value: drafts),
+          ChangeNotifierProvider<VoiceInputService>.value(value: voice),
         ],
-        child: const DshSunlitApp(),
+        child: const SunbeamApp(),
       ),
     );
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 300));
-    expect(find.text('探索未至之境'), findsOneWidget);
+    expect(find.text('Sunbeam 晴束'), findsOneWidget);
+    expect(find.text('发现或配对电脑'), findsOneWidget);
   });
 }

@@ -1,10 +1,10 @@
 import 'package:flutter/foundation.dart';
 
-class DshLogger {
-  static void info(String message) => debugPrint('[INFO] $message');
+class SunbeamLogger {
+  static void info(String message) => debugPrint('[Sunbeam][INFO] $message');
   static void error(String message, [Object? error]) {
-    debugPrint('[ERROR] $message');
+    debugPrint('[Sunbeam][ERROR] $message');
     if (error != null) debugPrint('  → $error');
   }
-  static void debug(String message) => debugPrint('[DEBUG] $message');
+  static void debug(String message) => debugPrint('[Sunbeam][DEBUG] $message');
 }

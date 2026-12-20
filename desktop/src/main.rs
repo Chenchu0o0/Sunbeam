@@ -1,0 +1,192 @@
+mod auth;
+mod capture;
+mod config;
+mod discovery;
+mod input;
+mod notifier;
+mod power;
+mod protocol;
+mod pty;
+mod server;
+
+use axum_server::tls_rustls::RustlsConfig;
+use clap::Parser;
+use std::net::SocketAddr;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use tokio::sync::watch;
+
+use crate::auth::{build_pair_uri, render_ascii_qr, PairingState};
+use crate::config::HostConfig;
+use crate::discovery::{detect_host_addresses, MdnsAdvertiser};
+use crate::input::is_process_elevated;
+use crate::notifier::Notifier;
+use crate::power::KeepAwakeGuard;
+use crate::pty::PtyManager;
+use crate::server::{build_router, AppState};
+
+#[derive(Parser, Debug)]
+#[command(name = "sunbeam-host", about = "Sunbeam（晴束）Windows 无服务器桌面伴侣")]
+struct Cli {
+    /// 监听端口（默认 9420）
+    #[arg(long)]
+    port: Option<u16>,
+
+    /// 吊销所有已配对设备后继续运行
+    #[arg(long)]
+    revoke_all: bool,
+
+    /// 刷新并打印新的配对二维码
+    #[arg(long)]
+    show_qr: bool,
+}
+
+#[tokio::main]
+async fn main() {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
+        )
+        .init();
+
+    let cli = Cli::parse();
+    let addrs = detect_host_addresses();
+    let mut cfg = HostConfig::load_or_create(cli.port, &addrs.all_ips());
+
+    if cli.revoke_all {
+        cfg.paired_devices.clear();
+        let _ = cfg.save();
+        println!("[Sunbeam] 已吊销所有已配对设备。");
+    }
+
+    let port = cfg.port;
+    let host_id = cfg.host_id.clone();
+    let host_name = cfg.host_name.clone();
+    let fingerprint = cfg.cert_fingerprint.clone();
+    let keep_awake_init = cfg.keep_awake;
+
+    let tls_config = RustlsConfig::from_pem(
+        cfg.cert_pem.clone().into_bytes(),
+        cfg.key_pem.clone().into_bytes(),
+    )
+    .await
+    .expect("无法加载自签 TLS 证书");
+
+    let pairing = Arc::new(Mutex::new(PairingState::new(600)));
+    let (revoke_tx, _) = watch::channel(0u64);
+    let state = AppState {
+        config: Arc::new(Mutex::new(cfg)),
+        pairing: pairing.clone(),
+        addresses: Arc::new(Mutex::new(addrs.clone())),
+        power: Arc::new(KeepAwakeGuard::new(keep_awake_init)),
+        pty: PtyManager::new(),
+        notifier: Notifier::new(),
+        paused: Arc::new(AtomicBool::new(false)),
+        active_clients: Arc::new(AtomicUsize::new(0)),
+        revoke_tx,
+    };
+
+    // 启动 mDNS 局域网广播
+    let _mdns = MdnsAdvertiser::start(&host_id, &host_name, port, &addrs);
+    if _mdns.is_some() {
+        tracing::info!("mDNS 服务已广播: _sunbeam._tcp.local. (port={port})");
+    } else {
+        tracing::warn!("mDNS 广播启动失败，仍可使用扫码或手动 IP 连接");
+    }
+
+    // 启动后台终端静默提醒任务（免服务器 Bark / ntfy）
+    let notify_state = state.clone();
+    tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(Duration::from_secs(2)).await;
+            let active = notify_state.active_clients.load(Ordering::Relaxed);
+            if active > 0 {
+                continue;
+            }
+            let settings = notify_state.config.lock().unwrap().notify.clone();
+            if settings.bark_url.is_none() && settings.ntfy_url.is_none() {
+                continue;
+            }
+            let idle_dur = Duration::from_secs(settings.idle_secs.max(3));
+            let idle_sessions = notify_state.pty.drain_idle_notifications(idle_dur);
+            for s in idle_sessions {
+                let title = "Sunbeam 晴束 · 终端任务已静默";
+                let body = format!("「{}」可能已完成或正在等待你的输入", s.title);
+                let _ = notify_state.notifier.send(&settings, title, &body).await;
+            }
+        }
+    });
+
+    // 打印启动摘要与配对二维码
+    let pin = pairing.lock().unwrap().pin().to_string();
+    let pair_uri = build_pair_uri(&host_id, &host_name, &addrs.all_ips(), port, &pin, &fingerprint);
+    println!("============================================================");
+    println!("  Sunbeam 晴束 · Windows 桌面伴侣已启动");
+    println!("  主机名称 : {host_name} ({host_id})");
+    println!("  监听端口 : {port} (HTTPS / WSS 自签 TLS)");
+    println!("  局域网 IP: {}", if addrs.lan_ips.is_empty() { "未检测到".to_string() } else { addrs.lan_ips.join(", ") });
+    println!("  Tailscale: {}", addrs.tailscale_ip.as_deref().unwrap_or("未检测到"));
+    println!("  管理员权限: {}", if is_process_elevated() { "是（可遥控提权窗口）" } else { "否（仅可遥控普通权限窗口）" });
+    println!("  证书指纹 : {fingerprint}");
+    println!("  配对 PIN : {pin}（10 分钟内有效，可随时按 R 刷新）");
+    println!("------------------------------------------------------------");
+    println!("{}", render_ascii_qr(&pair_uri));
+    println!("  配对链接 : {pair_uri}");
+    println!("  快捷键   : 输入 p 回车暂停/恢复远程 | r 刷新PIN | x 吊销全部设备");
+    println!("============================================================");
+
+    // 简易控制台交互命令（暂停/恢复、刷新 PIN、吊销所有设备）
+    let cmd_state = state.clone();
+    std::thread::spawn(move || {
+        use std::io::{self, BufRead};
+        let stdin = io::stdin();
+        for line in stdin.lock().lines().map_while(Result::ok) {
+            match line.trim().to_ascii_lowercase().as_str() {
+                "p" => {
+                    let prev = cmd_state.paused.load(Ordering::Relaxed);
+                    let next = !prev;
+                    cmd_state.paused.store(next, Ordering::Relaxed);
+                    println!("[Sunbeam] 远程操控已{}", if next { "暂停" } else { "恢复" });
+                }
+                "r" => {
+                    let mut p = cmd_state.pairing.lock().unwrap();
+                    p.rotate(600);
+                    let new_pin = p.pin().to_string();
+                    drop(p);
+                    let cfg = cmd_state.config.lock().unwrap().clone();
+                    let cur_addrs = cmd_state.addresses.lock().unwrap().clone();
+                    let uri = build_pair_uri(
+                        &cfg.host_id,
+                        &cfg.host_name,
+                        &cur_addrs.all_ips(),
+                        cfg.port,
+                        &new_pin,
+                        &cfg.cert_fingerprint,
+                    );
+                    println!("[Sunbeam] 新配对 PIN: {new_pin}\n{}\n{uri}", render_ascii_qr(&uri));
+                }
+                "x" => {
+                    {
+                        let mut cfg = cmd_state.config.lock().unwrap();
+                        cfg.paired_devices.clear();
+                        let _ = cfg.save();
+                    }
+                    let next = *cmd_state.revoke_tx.borrow() + 1;
+                    let _ = cmd_state.revoke_tx.send(next);
+                    println!("[Sunbeam] 已吊销所有设备并断开连接。");
+                }
+                _ => {}
+            }
+        }
+    });
+
+    let app = build_router(state);
+    let addr = SocketAddr::from(([0, 0, 0, 0], port));
+    axum_server::bind_rustls(addr, tls_config)
+        .serve(app.into_make_service())
+        .await
+        .expect("Sunbeam HTTPS/WSS 服务运行失败");
+}

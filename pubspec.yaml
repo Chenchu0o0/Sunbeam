@@ -1,8 +1,8 @@
-name: dsh_sunlit
-description: "Dsh Sunlit - 远程控制桌面端 DSH 的 iOS 移动应用"
+name: sunbeam
+description: "Sunbeam（晴束）- 无服务器移动 AI 编程遥控器（Windows 桌面视窗 + 原生终端 + 语音草稿）"
 publish_to: 'none'
 
-version: 0.1.0+1
+version: 0.2.0+1
 
 environment:
   sdk: ^3.13.4
@@ -11,23 +11,23 @@ dependencies:
   flutter:
     sdk: flutter
 
-  # 核心 DSH 包（本地路径）
-  dsh_client:
-    path: ../dsh-Go-repo/packages/dsh_client
-  dsh_remote:
-    path: ../dsh-Go-repo/packages/dsh_remote
-
-  # 安全存储
+  # 安全存储与本地持久化
   flutter_secure_storage: ^11.2.0
+  shared_preferences: ^2.3.5
 
-  # UI 和路由
-  flutter_markdown: ^0.7.4
+  # UI、路由与状态管理
   go_router: ^14.6.2
   provider: ^6.1.2
 
-  # 功能
+  # 局域网发现、扫码与网络感知
+  bonsoir: ^5.1.10
   mobile_scanner: ^7.5.0
   connectivity_plus: ">=6.1.5 <7.1.0"
+
+  # 加密、终端渲染与系统原生语音
+  crypto: ^3.0.6
+  xterm: ^4.0.0
+  speech_to_text: ^7.0.0
   intl: any
 
 dev_dependencies:

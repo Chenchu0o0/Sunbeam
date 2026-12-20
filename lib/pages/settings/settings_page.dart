@@ -1,390 +1,311 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
-import 'package:intl/intl.dart';
+import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
-import '../../data/account_service.dart';
-import '../../data/sessions_provider.dart';
-import '../../theme/dsh_colors.dart';
-import '../../widgets/settings/appearance_settings_tab.dart';
-import '../../widgets/settings/models_settings_tab.dart';
-import '../../widgets/settings/plugins_settings_tab.dart';
-import '../../widgets/settings/remote_hosts_tab.dart';
+import '../../data/host_manager.dart';
+import '../../data/host_profile.dart';
+import '../../data/theme_controller.dart';
+import '../../data/voice_input_service.dart';
+import '../../theme/sunbeam_colors.dart';
 
 class SettingsPage extends StatefulWidget {
-  final int initialTab;
-
-  const SettingsPage({super.key, this.initialTab = 0});
+  const SettingsPage({super.key});
 
   @override
   State<SettingsPage> createState() => _SettingsPageState();
 }
 
 class _SettingsPageState extends State<SettingsPage> {
-  late int _selectedIndex;
-
-  static const _tabs = [
-    (icon: Icons.desktop_windows_outlined, label: '远程主机'),
-    (icon: Icons.storage_outlined, label: '模型'),
-    (icon: Icons.extension_outlined, label: '插件'),
-    (icon: Icons.inventory_2_outlined, label: '归档会话'),
-    (icon: Icons.palette_outlined, label: '外观与光效'),
-    (icon: Icons.person_outline_rounded, label: '账号与状态'),
-  ];
-
-  @override
-  void initState() {
-    super.initState();
-    _selectedIndex = widget.initialTab.clamp(0, _tabs.length - 1);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final p = context.dsh;
-
-    return Scaffold(
-      backgroundColor: p.bgSidebar,
-      appBar: AppBar(
-        backgroundColor: p.bgSidebar,
-        title: const Text('设置'),
-      ),
-      body: Column(
-        children: [
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
-            child: Row(
-              children: [
-                for (var i = 0; i < _tabs.length; i++) ...[
-                  _SettingsTabChip(
-                    icon: _tabs[i].icon,
-                    label: _tabs[i].label,
-                    selected: _selectedIndex == i,
-                    onTap: () => setState(() => _selectedIndex = i),
-                  ),
-                  if (i < _tabs.length - 1) const SizedBox(width: 8),
-                ],
-              ],
-            ),
-          ),
-          Divider(height: 1, color: p.borderLight),
-          Expanded(
-            child: switch (_selectedIndex) {
-              0 => const RemoteHostsTab(),
-              1 => const ModelsSettingsTab(),
-              2 => const PluginsSettingsTab(),
-              3 => const _ArchivedSessionsTab(),
-              4 => const AppearanceSettingsTab(),
-              _ => const _AccountOverviewTab(),
-            },
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _SettingsTabChip extends StatelessWidget {
-  final IconData icon;
-  final String label;
-  final bool selected;
-  final VoidCallback onTap;
-
-  const _SettingsTabChip({
-    required this.icon,
-    required this.label,
-    required this.selected,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final p = context.dsh;
-
-    return InkWell(
-      borderRadius: BorderRadius.circular(10),
-      onTap: onTap,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 160),
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-        decoration: BoxDecoration(
-          color: selected ? p.bgBase : Colors.transparent,
-          borderRadius: BorderRadius.circular(10),
-          border: Border.all(
-            color: selected ? p.border : Colors.transparent,
-          ),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              icon,
-              size: 16,
-              color: selected ? p.textPrimary : p.textSecondary,
-            ),
-            const SizedBox(width: 6),
-            Text(
-              label,
-              style: TextStyle(
-                color: selected ? p.textPrimary : p.textSecondary,
-                fontSize: 13,
-                fontWeight: selected ? FontWeight.w600 : FontWeight.normal,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _ArchivedSessionsTab extends StatefulWidget {
-  const _ArchivedSessionsTab();
-
-  @override
-  State<_ArchivedSessionsTab> createState() => _ArchivedSessionsTabState();
-}
-
-class _ArchivedSessionsTabState extends State<_ArchivedSessionsTab> {
-  SessionsProvider? _provider;
+  final _barkCtrl = TextEditingController();
+  final _ntfyCtrl = TextEditingController();
+  final _customHostCtrl = TextEditingController();
+  bool _loadedProfile = false;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    final client = context.watch<AccountService>().activeClient;
-    if (client != null && _provider?.client != client) {
-      _provider?.dispose();
-      _provider = SessionsProvider(client: client)..start();
-    } else if (client == null) {
-      _provider?.dispose();
-      _provider = null;
+    if (!_loadedProfile) {
+      final profile = context.read<HostManager>().activeProfile;
+      if (profile != null) {
+        _barkCtrl.text = profile.barkUrl ?? '';
+        _ntfyCtrl.text = profile.ntfyUrl ?? '';
+        _customHostCtrl.text = profile.customHost ?? '';
+      }
+      _loadedProfile = true;
     }
   }
 
   @override
   void dispose() {
-    _provider?.dispose();
+    _barkCtrl.dispose();
+    _ntfyCtrl.dispose();
+    _customHostCtrl.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    final p = context.dsh;
-    final provider = _provider;
-    if (provider == null) {
-      return Center(
-        child: Text(
-          '请先在「远程主机」中连接桌面端主机',
-          style: TextStyle(color: p.textSecondary, fontSize: 13),
-        ),
-      );
-    }
+    final p = context.sb;
+    final themeCtrl = context.watch<ThemeController>();
+    final voice = context.watch<VoiceInputService>();
+    final manager = context.watch<HostManager>();
+    final profile = manager.activeProfile;
+    final client = manager.client;
 
-    return AnimatedBuilder(
-      animation: provider,
-      builder: (context, _) {
-        final list = provider.archivedSessions;
-        if (provider.isLoading && list.isEmpty) {
-          return const Center(child: CircularProgressIndicator());
-        }
-        if (list.isEmpty) {
-          return Center(
-            child: Text(
-              '没有已归档的会话',
-              style: TextStyle(color: p.textSecondary, fontSize: 13),
-            ),
-          );
-        }
-
-        return ListView.separated(
-          padding: const EdgeInsets.all(16),
-          itemCount: list.length,
-          separatorBuilder: (_, _) => const SizedBox(height: 8),
-          itemBuilder: (_, index) {
-            final s = list[index];
-            final title = (s.title?.trim().isNotEmpty ?? false)
-                ? s.title!
-                : s.sessionId;
-            return Container(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-              decoration: BoxDecoration(
-                color: p.bgBase,
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: p.border),
-              ),
-              child: Row(
+    return Scaffold(
+      appBar: AppBar(title: const Text('Sunbeam 设置')),
+      body: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          if (profile != null && client != null) ...[
+            _SectionTitle('画质与桌面控制'),
+            Card(
+              child: Column(
                 children: [
-                  Expanded(
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(14, 12, 14, 8),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          title,
+                          '画面清晰度档位',
                           style: TextStyle(
                             color: p.textPrimary,
-                            fontSize: 14,
-                            fontWeight: FontWeight.w500,
+                            fontWeight: FontWeight.w600,
                           ),
-                          overflow: TextOverflow.ellipsis,
                         ),
-                        const SizedBox(height: 2),
-                        Text(
-                          DateFormat('yyyy-MM-dd HH:mm')
-                              .format(s.updatedAt.toLocal()),
-                          style: TextStyle(
-                            color: p.textTertiary,
-                            fontSize: 11,
-                          ),
+                        const SizedBox(height: 8),
+                        Wrap(
+                          spacing: 8,
+                          children: VideoQuality.values.map((q) {
+                            final selected = client.quality == q;
+                            return ChoiceChip(
+                              label: Text('${q.label} (${q.subtitle})'),
+                              selected: selected,
+                              selectedColor: p.accentSoft,
+                              onSelected: (_) {
+                                client.startCapture(
+                                  client.activeTarget,
+                                  quality: q,
+                                );
+                                unawaited(
+                                  manager.updateHostProfile(
+                                    profile.copyWith(quality: q),
+                                  ),
+                                );
+                              },
+                            );
+                          }).toList(growable: false),
                         ),
                       ],
                     ),
                   ),
-                  OutlinedButton(
-                    onPressed: () => provider.unarchiveSession(s.sessionId),
-                    style: OutlinedButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 6,
-                      ),
-                      minimumSize: const Size(0, 32),
-                    ),
-                    child: const Text('恢复', style: TextStyle(fontSize: 12)),
+                  Divider(color: p.borderLight, height: 1),
+                  SwitchListTile(
+                    title: const Text('防止电脑自动息屏锁屏'),
+                    subtitle: const Text('远程操控期间保持 Windows 亮屏解锁'),
+                    value: client.keepAwake,
+                    onChanged: (v) {
+                      client.setKeepAwake(v);
+                      unawaited(
+                        manager.updateHostProfile(profile.copyWith(keepAwake: v)),
+                      );
+                    },
                   ),
                 ],
               ),
-            );
-          },
-        );
-      },
-    );
-  }
-}
+            ),
+            const SizedBox(height: 16),
 
-class _AccountOverviewTab extends StatelessWidget {
-  const _AccountOverviewTab();
-
-  @override
-  Widget build(BuildContext context) {
-    final p = context.dsh;
-    final account = context.watch<AccountService>();
-    final user = account.currentUser;
-    final host = account.connectedHost;
-    final connState = account.connectionState;
-
-    return ListView(
-      padding: const EdgeInsets.all(16),
-      children: [
-        Container(
-          padding: const EdgeInsets.all(16),
-          decoration: BoxDecoration(
-            color: p.bgBase,
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: p.border),
-          ),
-          child: Row(
-            children: [
-              CircleAvatar(
-                radius: 22,
-                backgroundColor: p.accentSoft,
-                child: Text(
-                  (user?.account.isNotEmpty ?? false)
-                      ? user!.account[0].toUpperCase()
-                      : '晴',
-                  style: TextStyle(
-                    color: p.accent,
-                    fontSize: 18,
-                    fontWeight: FontWeight.w600,
-                  ),
+            _SectionTitle('免服务器离线推送（Bark / ntfy）'),
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(14),
+                child: Column(
+                  children: [
+                    TextField(
+                      controller: _barkCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'Bark Key 或完整 URL',
+                        hintText: 'https://api.day.app/你的Key',
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: _ntfyCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'ntfy Topic URL（可选）',
+                        hintText: 'https://ntfy.sh/你的频道',
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: FilledButton(
+                            onPressed: () {
+                              final bark = _barkCtrl.text.trim();
+                              final ntfy = _ntfyCtrl.text.trim();
+                              client.updateNotifyConfig(
+                                barkUrl: bark.isEmpty ? null : bark,
+                                ntfyUrl: ntfy.isEmpty ? null : ntfy,
+                              );
+                              unawaited(
+                                manager.updateHostProfile(
+                                  profile.copyWith(
+                                    barkUrl: bark.isEmpty ? null : bark,
+                                    ntfyUrl: ntfy.isEmpty ? null : ntfy,
+                                  ),
+                                ),
+                              );
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(content: Text('已同步至桌面伴侣')),
+                              );
+                            },
+                            child: const Text('保存并下发'),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        OutlinedButton(
+                          onPressed: client.sendNotifyTest,
+                          child: const Text('测试推送'),
+                        ),
+                      ],
+                    ),
+                    if (client.notifyFeedback != null) ...[
+                      const SizedBox(height: 8),
+                      Text(
+                        client.notifyFeedback!,
+                        style: TextStyle(color: p.accent, fontSize: 12),
+                      ),
+                    ],
+                  ],
                 ),
               ),
-              const SizedBox(width: 14),
-              Expanded(
+            ),
+            const SizedBox(height: 16),
+
+            _SectionTitle('当前主机网络'),
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(14),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      user?.account ?? '未登录远程账号',
-                      style: TextStyle(
-                        color: p.textPrimary,
-                        fontSize: 15,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    const SizedBox(height: 3),
-                    Text(
-                      '服务器：${account.serverUrl}',
+                      'LAN: ${profile.lanIps.isEmpty ? "无" : profile.lanIps.join(", ")}\n'
+                      'Tailscale: ${profile.tailscaleIp ?? "无"}\n'
+                      '端口: ${profile.port}\n'
+                      '证书指纹: ${profile.fingerprint}',
                       style: TextStyle(
                         color: p.textSecondary,
                         fontSize: 12,
+                        fontFamily: 'monospace',
                       ),
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: _customHostCtrl,
+                      decoration: const InputDecoration(
+                        labelText: '备用自定义地址 / 域名（可选）',
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    Row(
+                      children: [
+                        FilledButton.tonal(
+                          onPressed: () {
+                            final next = profile.copyWith(
+                              customHost: _customHostCtrl.text.trim().isEmpty
+                                  ? null
+                                  : _customHostCtrl.text.trim(),
+                            );
+                            unawaited(manager.updateHostProfile(next));
+                            unawaited(manager.connectHost(next));
+                          },
+                          child: const Text('保存并重测速'),
+                        ),
+                        const Spacer(),
+                        TextButton(
+                          style: TextButton.styleFrom(
+                            foregroundColor: SunbeamColors.danger,
+                          ),
+                          onPressed: () async {
+                            await manager.removeHost(profile.hostId);
+                            if (context.mounted) context.go('/');
+                          },
+                          child: const Text('移除此主机'),
+                        ),
+                      ],
                     ),
                   ],
                 ),
               ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 12),
-        Container(
-          padding: const EdgeInsets.all(16),
-          decoration: BoxDecoration(
-            color: p.bgBase,
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: p.border),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                '当前远程连接',
-                style: TextStyle(
-                  color: p.textSecondary,
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
+            ),
+            const SizedBox(height: 16),
+          ],
+
+          _SectionTitle('语音与外观'),
+          Card(
+            child: Column(
+              children: [
+                ListTile(
+                  title: const Text('原生语音识别语言'),
+                  subtitle: Text(voice.localeId),
+                  trailing: DropdownButton<String>(
+                    value: voice.localeId,
+                    underline: const SizedBox.shrink(),
+                    items: const [
+                      DropdownMenuItem(value: 'zh_CN', child: Text('中文（zh_CN）')),
+                      DropdownMenuItem(value: 'en_US', child: Text('English（en_US）')),
+                    ],
+                    onChanged: (v) {
+                      if (v != null) voice.setLocale(v);
+                    },
+                  ),
                 ),
-              ),
-              const SizedBox(height: 10),
-              Text(
-                host != null
-                    ? '主机：${account.displayNameForHost(host)} (${host.platform})'
-                    : '未连接任何主机',
-                style: TextStyle(
-                  color: p.textPrimary,
-                  fontSize: 14,
-                ),
-              ),
-              if (connState != null) ...[
-                const SizedBox(height: 4),
-                Text(
-                  '链路：${connState.phase.name}${connState.transport != null ? ' via ${connState.transport}' : ''}',
-                  style: TextStyle(
-                    color: p.textSecondary,
-                    fontSize: 12,
+                Divider(color: p.borderLight, height: 1),
+                ListTile(
+                  title: const Text('主题外观'),
+                  trailing: DropdownButton<ThemeMode>(
+                    value: themeCtrl.themeMode,
+                    underline: const SizedBox.shrink(),
+                    items: const [
+                      DropdownMenuItem(value: ThemeMode.dark, child: Text('深空暗黑')),
+                      DropdownMenuItem(value: ThemeMode.light, child: Text('极简浅白')),
+                      DropdownMenuItem(value: ThemeMode.system, child: Text('跟随系统')),
+                    ],
+                    onChanged: (m) {
+                      if (m != null) unawaited(themeCtrl.setThemeMode(m));
+                    },
                   ),
                 ),
               ],
-              if (host != null) ...[
-                const SizedBox(height: 12),
-                OutlinedButton(
-                  onPressed: () => account.disconnectHost(),
-                  child: const Text('断开当前主机'),
-                ),
-              ],
-            ],
-          ),
-        ),
-        if (account.isLoggedIn) ...[
-          const SizedBox(height: 16),
-          OutlinedButton(
-            style: OutlinedButton.styleFrom(
-              foregroundColor: DshColors.toolError,
-              side: BorderSide(color: DshColors.toolError.withValues(alpha: 0.4)),
             ),
-            onPressed: () async {
-              await account.logout();
-            },
-            child: const Text('退出当前账号登录'),
           ),
         ],
-      ],
+      ),
+    );
+  }
+}
+
+class _SectionTitle extends StatelessWidget {
+  final String text;
+  const _SectionTitle(this.text);
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.sb;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Text(
+        text,
+        style: TextStyle(
+          color: p.textSecondary,
+          fontSize: 12,
+          fontWeight: FontWeight.w600,
+        ),
+      ),
     );
   }
 }
