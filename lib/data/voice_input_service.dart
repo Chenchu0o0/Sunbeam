@@ -68,8 +68,8 @@ class VoiceInputService extends ChangeNotifier {
     notifyListeners();
 
     await _speech.listen(
-      localeId: _localeId,
       listenOptions: SpeechListenOptions(
+        localeId: _localeId,
         partialResults: true,
         cancelOnError: false,
         onDevice: false, // 优先高质量系统听写，离线时 iOS 自动降级设备端

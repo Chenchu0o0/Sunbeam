@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import '../../data/sunbeam_host_client.dart';
-import '../../data/sunbeam_protocol.dart';
 import '../../theme/sunbeam_colors.dart';
 import '../../utils/haptics.dart';
 
@@ -49,7 +48,7 @@ class _DesktopViewportState extends State<DesktopViewport> {
                 child: ListView.separated(
                   scrollDirection: Axis.horizontal,
                   itemCount: client.windows.length,
-                  separatorBuilder: (_, __) => const SizedBox(width: 6),
+                  separatorBuilder: (_, _) => const SizedBox(width: 6),
                   itemBuilder: (_, i) {
                     final win = client.windows[i];
                     final selected = win.id == client.activeTarget;

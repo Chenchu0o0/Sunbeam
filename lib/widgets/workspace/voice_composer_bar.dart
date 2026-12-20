@@ -92,6 +92,7 @@ class _VoiceComposerBarState extends State<VoiceComposerBar> {
     }
     await voice.stopListening();
     _lockedVoice = false;
+    if (!mounted) return;
     final text = _controller.text.trim();
     if (text.isNotEmpty) {
       await context.read<DraftHistoryStore>().record(text, DraftEntryKind.voice);
@@ -185,7 +186,7 @@ class _VoiceComposerBarState extends State<VoiceComposerBar> {
                         : ListView.separated(
                             controller: scrollCtrl,
                             itemCount: items.length,
-                            separatorBuilder: (_, __) =>
+                            separatorBuilder: (_, _) =>
                                 Divider(color: p.borderLight, height: 1),
                             itemBuilder: (_, i) {
                               final entry = items[i];

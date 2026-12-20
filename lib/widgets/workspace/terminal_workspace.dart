@@ -123,7 +123,7 @@ class _TerminalWorkspaceState extends State<TerminalWorkspace> {
                 child: ListView.separated(
                   scrollDirection: Axis.horizontal,
                   itemCount: sessions.length,
-                  separatorBuilder: (_, __) => const SizedBox(width: 6),
+                  separatorBuilder: (_, _) => const SizedBox(width: 6),
                   itemBuilder: (_, i) {
                     final s = sessions[i];
                     final selected = s.id == _activeSessionId;

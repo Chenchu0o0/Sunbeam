@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 import 'package:flutter/foundation.dart';
 import '../utils/logger.dart';
 import 'host_profile.dart';
@@ -305,12 +304,12 @@ class SunbeamHostClient extends ChangeNotifier {
       'type': 'input.mouse',
       'kind': kind,
       'target': target ?? _activeTarget,
-      if (nx != null) 'nx': nx,
-      if (ny != null) 'ny': ny,
-      if (dx != null) 'dx': dx,
-      if (dy != null) 'dy': dy,
-      if (button != null) 'button': button,
-      if (delta != null) 'delta': delta,
+      'nx': ?nx,
+      'ny': ?ny,
+      'dx': ?dx,
+      'dy': ?dy,
+      'button': ?button,
+      'delta': ?delta,
     });
   }
 
@@ -325,7 +324,7 @@ class SunbeamHostClient extends ChangeNotifier {
       'target': target ?? _activeTarget,
       'vk': vk,
       'modifiers': modifiers,
-      if (down != null) 'down': down,
+      'down': ?down,
     });
   }
 
@@ -346,8 +345,8 @@ class SunbeamHostClient extends ChangeNotifier {
   }) {
     _sendJson({
       'type': 'pty.create',
-      if (shell != null) 'shell': shell,
-      if (title != null) 'title': title,
+      'shell': ?shell,
+      'title': ?title,
       'cols': cols,
       'rows': rows,
     });
@@ -388,7 +387,7 @@ class SunbeamHostClient extends ChangeNotifier {
       'type': 'notify.config',
       'bark_url': barkUrl,
       'ntfy_url': ntfyUrl,
-      if (idleSecs != null) 'idle_secs': idleSecs,
+      'idle_secs': ?idleSecs,
     });
   }
 
