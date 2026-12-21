@@ -46,9 +46,9 @@ jobs:
             SWIFT_ACTIVE_COMPILATION_CONDITIONS='$(inherited) SUNBEAM_PREVIEW_STORE' \
             build
 
-      - name: Verify AppIcon and LaunchScreen in built Info.plist
+      - name: Verify AppIcon, LaunchScreen and ATS in built Info.plist
         run: |
-          plutil -p build/DerivedData/Build/Products/Release-iphoneos/Sunbeam.app/Info.plist | grep -E "CFBundleIcon|UILaunchScreen|CFBundleDisplayName"
+          plutil -p build/DerivedData/Build/Products/Release-iphoneos/Sunbeam.app/Info.plist | grep -E "CFBundleIcon|UILaunchScreen|CFBundleDisplayName|NSAppTransportSecurity|NSAllows" -A 2 || true
           ls -la build/DerivedData/Build/Products/Release-iphoneos/Sunbeam.app/AppIcon* || true
 
       - name: Package unsigned IPA

@@ -356,7 +356,17 @@ final class SunbeamModel: ObservableObject {
         let session = URLSession(configuration: cfg, delegate: delegate, delegateQueue: nil)
         defer { session.invalidateAndCancel() }
 
-        let (data, resp) = try await session.data(from: url)
+        let data: Data
+        let resp: URLResponse
+        do {
+            (data, resp) = try await session.data(from: url)
+        } catch {
+            throw NSError(
+                domain: "Sunbeam",
+                code: (error as NSError).code,
+                userInfo: [NSLocalizedDescriptionKey: Self.describeError(error)]
+            )
+        }
         guard let http = resp as? HTTPURLResponse, http.statusCode == 200 else {
             throw URLError(.badServerResponse)
         }
@@ -376,14 +386,25 @@ final class SunbeamModel: ObservableObject {
     }
 
     func pairFromPayload(_ payload: PairingPayload) async throws {
-        var reachable: String?
-        for ip in payload.ips {
-            if await measureRtt(address: ip, port: payload.port, fingerprint: payload.fingerprint) != nil {
-                reachable = ip
-                break
-            }
+        guard !payload.ips.isEmpty else {
+            throw NSError(domain: "Sunbeam", code: -1, userInfo: [NSLocalizedDescriptionKey: "二维码中未包含主机地址"])
         }
-        let targetIp = reachable ?? payload.ips[0]
+        let reachable: String? = await withTaskGroup(of: String?.self) { group in
+            for ip in payload.ips {
+                group.addTask {
+                    let rtt = await self.measureRtt(address: ip, port: payload.port, fingerprint: payload.fingerprint)
+                    return rtt != nil ? ip : nil
+                }
+            }
+            for await found in group {
+                if let ip = found {
+                    group.cancelAll()
+                    return ip
+                }
+            }
+            return nil
+        }
+        let targetIp = reachable ?? payload.ips.first(where: { isTailscaleIP($0) }) ?? payload.ips[0]
         let profile = try await claimPairing(
             address: targetIp,
             port: payload.port,

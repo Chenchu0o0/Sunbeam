@@ -30,7 +30,6 @@ targets:
         ITSAppUsesNonExemptEncryption: false
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
-          NSAllowsLocalNetworking: true
         UIApplicationSupportsIndirectInputEvents: true
         NSBonjourServices:
           - _sunbeam._tcp
