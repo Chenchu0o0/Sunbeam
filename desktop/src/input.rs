@@ -28,6 +28,70 @@ fn accumulate_move_rel(dx: f64, dy: f64) -> (i32, i32) {
     subpixel_accum().lock().unwrap().accumulate(dx, dy)
 }
 
+/// 将 RGBA 像素编码为标准 Windows 剪贴板 `CF_DIB`（40 字节 BITMAPINFOHEADER + bottom-up BGRA）
+pub fn encode_rgba_to_dib(width: u32, height: u32, rgba: &[u8]) -> Option<Vec<u8>> {
+    if width == 0 || height == 0 {
+        return None;
+    }
+    let pixel_bytes = (width as usize)
+        .checked_mul(height as usize)?
+        .checked_mul(4)?;
+    if rgba.len() < pixel_bytes {
+        return None;
+    }
+    let header_len = 40usize;
+    let mut out = Vec::with_capacity(header_len + pixel_bytes);
+    out.extend_from_slice(&40u32.to_le_bytes()); // biSize
+    out.extend_from_slice(&(width as i32).to_le_bytes()); // biWidth
+    out.extend_from_slice(&(height as i32).to_le_bytes()); // biHeight (>0 = bottom-up)
+    out.extend_from_slice(&1u16.to_le_bytes()); // biPlanes
+    out.extend_from_slice(&32u16.to_le_bytes()); // biBitCount
+    out.extend_from_slice(&0u32.to_le_bytes()); // biCompression = BI_RGB
+    out.extend_from_slice(&(pixel_bytes as u32).to_le_bytes()); // biSizeImage
+    out.extend_from_slice(&0i32.to_le_bytes()); // biXPelsPerMeter
+    out.extend_from_slice(&0i32.to_le_bytes()); // biYPelsPerMeter
+    out.extend_from_slice(&0u32.to_le_bytes()); // biClrUsed
+    out.extend_from_slice(&0u32.to_le_bytes()); // biClrImportant
+
+    let row_len = (width as usize) * 4;
+    for y in (0..height as usize).rev() {
+        let row = &rgba[y * row_len..(y + 1) * row_len];
+        for px in row.chunks_exact(4) {
+            out.push(px[2]); // B
+            out.push(px[1]); // G
+            out.push(px[0]); // R
+            out.push(px[3]); // A
+        }
+    }
+    Some(out)
+}
+
+fn is_extended_vk(vk: u16) -> bool {
+    matches!(
+        vk,
+        0x21..=0x28 // PageUp, PageDown, End, Home, Left, Up, Right, Down
+            | 0x2D  // Insert
+            | 0x2E  // Delete
+            | 0x5B  // LWin
+            | 0x5C  // RWin
+            | 0xA3  // RControl
+            | 0xA5  // RMenu
+    )
+}
+
+fn save_upload_backup(image_bytes: &[u8]) {
+    let dir = std::env::temp_dir().join("SunbeamUploads");
+    if std::fs::create_dir_all(&dir).is_err() {
+        return;
+    }
+    let ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    let path = dir.join(format!("sunbeam_{ms}.png"));
+    let _ = std::fs::write(path, image_bytes);
+}
+
 /// 将窗口内归一化坐标 (0.0..=1.0) 映射到虚拟桌面绝对 SendInput 坐标 (0..=65535)
 pub fn map_normalized_to_virtual_desktop(
     nx: f64,
@@ -90,15 +154,24 @@ pub fn is_process_elevated() -> bool {
 mod win_impl {
     use super::*;
     use std::mem::size_of;
-    use windows::Win32::Foundation::{HWND, POINT, RECT};
+    use windows::Win32::Foundation::{GlobalFree, HANDLE, HWND, POINT, RECT};
+    use windows::Win32::System::DataExchange::{
+        CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData,
+    };
+    use windows::Win32::System::Memory::{
+        GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE,
+    };
     use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
     use windows::Win32::UI::Input::KeyboardAndMouse::{
-        SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT, KEYEVENTF_KEYUP,
-        KEYEVENTF_UNICODE, MOUSEEVENTF_ABSOLUTE, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP,
-        MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP, MOUSEEVENTF_MOVE, MOUSEEVENTF_RIGHTDOWN,
-        MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_VIRTUALDESK, MOUSEEVENTF_WHEEL, MOUSEINPUT, VIRTUAL_KEY,
-        VK_CONTROL, VK_LWIN, VK_MENU, VK_RETURN, VK_SHIFT,
+        MapVirtualKeyW, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT,
+        KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, MAPVK_VK_TO_VSC,
+        MOUSEEVENTF_ABSOLUTE, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MIDDLEDOWN,
+        MOUSEEVENTF_MIDDLEUP, MOUSEEVENTF_MOVE, MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP,
+        MOUSEEVENTF_VIRTUALDESK, MOUSEEVENTF_WHEEL, MOUSEINPUT, VIRTUAL_KEY, VK_CONTROL, VK_LWIN,
+        VK_MENU, VK_RETURN, VK_SHIFT,
     };
+
+    const CF_DIB_ID: u32 = 8;
     use windows::Win32::UI::WindowsAndMessaging::{
         GetCursorPos, GetForegroundWindow, GetSystemMetrics, GetWindowRect,
         GetWindowThreadProcessId, IsIconic, SetForegroundWindow, ShowWindow, SM_CXSCREEN,
@@ -324,13 +397,58 @@ mod win_impl {
                 }
             }
             "wheel" => {
-                let d = delta.unwrap_or(0) as u32;
-                ok &= send_inputs(&[mouse_input(MOUSEEVENTF_WHEEL.0, 0, 0, d)]);
+                if nx.is_none() || ny.is_none() {
+                    let mut pt = POINT::default();
+                    let inside = unsafe { GetCursorPos(&mut pt).is_ok() }
+                        && pt.x >= rect.left
+                        && pt.x < rect.right
+                        && pt.y >= rect.top
+                        && pt.y < rect.bottom;
+                    if !inside {
+                        let (ax, ay) = map_normalized_to_virtual_desktop(
+                            0.5,
+                            0.5,
+                            rect.left,
+                            rect.top,
+                            rect.right - rect.left,
+                            rect.bottom - rect.top,
+                            vleft,
+                            vtop,
+                            vw,
+                            vh,
+                        );
+                        ok &= send_inputs(&[mouse_input(
+                            (MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK).0,
+                            ax,
+                            ay,
+                            0,
+                        )]);
+                        if ok {
+                            std::thread::sleep(std::time::Duration::from_millis(8));
+                        }
+                    }
+                }
+                if ok {
+                    let d = delta.unwrap_or(0) as u32;
+                    ok &= send_inputs(&[mouse_input(MOUSEEVENTF_WHEEL.0, 0, 0, d)]);
+                }
             }
             _ => {}
         }
 
         ok
+    }
+
+    fn vk_key_event(vk: u16, up: bool) -> INPUT {
+        let scan = unsafe { MapVirtualKeyW(vk as u32, MAPVK_VK_TO_VSC) as u16 };
+        let mut flags = 0u32;
+        if is_extended_vk(vk) {
+            flags |= KEYEVENTF_EXTENDEDKEY.0;
+        }
+        if up {
+            flags |= KEYEVENTF_KEYUP.0;
+        }
+        key_input(vk, scan, flags)
     }
 
     pub fn handle_key(target: Option<&str>, vk: u16, modifiers: &[String], down: Option<bool>) -> bool {
@@ -346,32 +464,134 @@ mod win_impl {
             })
             .collect();
 
-        let mut inputs = Vec::new();
         match down {
             Some(true) => {
+                let mut inputs = Vec::with_capacity(mod_vks.len() + 1);
                 for &m in &mod_vks {
-                    inputs.push(key_input(m, 0, 0));
+                    inputs.push(vk_key_event(m, false));
                 }
-                inputs.push(key_input(vk, 0, 0));
+                inputs.push(vk_key_event(vk, false));
+                send_inputs(&inputs)
             }
             Some(false) => {
-                inputs.push(key_input(vk, 0, KEYEVENTF_KEYUP.0));
+                let mut inputs = Vec::with_capacity(mod_vks.len() + 1);
+                inputs.push(vk_key_event(vk, true));
                 for &m in mod_vks.iter().rev() {
-                    inputs.push(key_input(m, 0, KEYEVENTF_KEYUP.0));
+                    inputs.push(vk_key_event(m, true));
                 }
+                send_inputs(&inputs)
             }
             None => {
+                if mod_vks.is_empty() {
+                    let ok_down = send_inputs(&[vk_key_event(vk, false)]);
+                    if !ok_down {
+                        return false;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(12));
+                    return send_inputs(&[vk_key_event(vk, true)]);
+                }
+                let mut mod_downs = Vec::with_capacity(mod_vks.len());
                 for &m in &mod_vks {
-                    inputs.push(key_input(m, 0, 0));
+                    mod_downs.push(vk_key_event(m, false));
                 }
-                inputs.push(key_input(vk, 0, 0));
-                inputs.push(key_input(vk, 0, KEYEVENTF_KEYUP.0));
+                if !send_inputs(&mod_downs) {
+                    return false;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+                let mut ok = send_inputs(&[vk_key_event(vk, false)]);
+                std::thread::sleep(std::time::Duration::from_millis(12));
+                ok &= send_inputs(&[vk_key_event(vk, true)]);
+                std::thread::sleep(std::time::Duration::from_millis(8));
+                let mut mod_ups = Vec::with_capacity(mod_vks.len());
                 for &m in mod_vks.iter().rev() {
-                    inputs.push(key_input(m, 0, KEYEVENTF_KEYUP.0));
+                    mod_ups.push(vk_key_event(m, true));
                 }
+                ok &= send_inputs(&mod_ups);
+                ok
             }
         }
-        send_inputs(&inputs)
+    }
+
+    fn set_clipboard_dib(dib: &[u8]) -> Result<(), String> {
+        unsafe {
+            let mut opened = false;
+            for _ in 0..5 {
+                if OpenClipboard(HWND::default()).is_ok() {
+                    opened = true;
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            if !opened {
+                return Err("无法打开 Windows 剪贴板（可能正被其他应用占用）".to_string());
+            }
+
+            if EmptyClipboard().is_err() {
+                let _ = CloseClipboard();
+                return Err("清空 Windows 剪贴板失败".to_string());
+            }
+
+            let hmem = match GlobalAlloc(GMEM_MOVEABLE, dib.len()) {
+                Ok(h) => h,
+                Err(_) => {
+                    let _ = CloseClipboard();
+                    return Err("分配剪贴板内存失败".to_string());
+                }
+            };
+
+            let ptr = GlobalLock(hmem);
+            if ptr.is_null() {
+                let _ = GlobalFree(hmem);
+                let _ = CloseClipboard();
+                return Err("锁定剪贴板内存失败".to_string());
+            }
+            std::ptr::copy_nonoverlapping(dib.as_ptr(), ptr as *mut u8, dib.len());
+            let _ = GlobalUnlock(hmem);
+
+            let res = SetClipboardData(CF_DIB_ID, HANDLE(hmem.0));
+            if res.is_err() {
+                let _ = GlobalFree(hmem);
+                let _ = CloseClipboard();
+                return Err("写入图片到 Windows 剪贴板失败".to_string());
+            }
+            let _ = CloseClipboard();
+            Ok(())
+        }
+    }
+
+    pub fn handle_image_paste(
+        target: Option<&str>,
+        image_bytes: &[u8],
+        caption: Option<&str>,
+        submit_enter: bool,
+    ) -> Result<String, String> {
+        let img = image::load_from_memory(image_bytes)
+            .map_err(|e| format!("图片解码失败: {e}"))?
+            .to_rgba8();
+        save_upload_backup(image_bytes);
+        let dib = encode_rgba_to_dib(img.width(), img.height(), img.as_raw())
+            .ok_or_else(|| "构造剪贴板位图失败".to_string())?;
+        set_clipboard_dib(&dib)?;
+
+        let _ = ensure_foreground(target);
+        std::thread::sleep(std::time::Duration::from_millis(40));
+
+        if !handle_key(target, 0x56 /* VK_V */, &["ctrl".to_string()], None) {
+            return Err("图片已写入剪贴板，但粘贴被 Windows 拦截：请右键以管理员身份运行 sunbeam-host.exe".to_string());
+        }
+
+        if let Some(text) = caption.map(str::trim).filter(|s| !s.is_empty()) {
+            std::thread::sleep(std::time::Duration::from_millis(250));
+            let _ = handle_text(target, text, false);
+        }
+
+        if submit_enter {
+            std::thread::sleep(std::time::Duration::from_millis(400));
+            let _ = handle_key(target, VK_RETURN.0, &[], None);
+            Ok("图片已粘贴并发送".to_string())
+        } else {
+            Ok("图片已粘贴到对话框".to_string())
+        }
     }
 
     /// Unicode 字符串直接注入（绕过电脑输入法状态，完美支持中文）
@@ -410,7 +630,9 @@ mod win_impl {
 }
 
 #[cfg(windows)]
-pub use win_impl::{current_cursor_normalized, handle_key, handle_mouse, handle_text};
+pub use win_impl::{
+    current_cursor_normalized, handle_image_paste, handle_key, handle_mouse, handle_text,
+};
 
 #[cfg(not(windows))]
 pub fn current_cursor_normalized(_target: Option<&str>) -> Option<(f64, f64)> {
@@ -436,6 +658,15 @@ pub fn handle_key(_target: Option<&str>, _vk: u16, _modifiers: &[String], _down:
 #[cfg(not(windows))]
 pub fn handle_text(_target: Option<&str>, _text: &str, _submit_enter: bool) -> bool {
     true
+}
+#[cfg(not(windows))]
+pub fn handle_image_paste(
+    _target: Option<&str>,
+    _image_bytes: &[u8],
+    _caption: Option<&str>,
+    _submit_enter: bool,
+) -> Result<String, String> {
+    Err("仅支持 Windows 桌面端粘贴图片".to_string())
 }
 
 #[cfg(test)]
@@ -485,5 +716,35 @@ mod tests {
         assert_eq!(acc.accumulate(0.4, -0.4), (1, -1));
         assert!((acc.rem_x - 0.2).abs() < 1e-9);
         assert!((acc.rem_y - (-0.2)).abs() < 1e-9);
+    }
+
+    #[test]
+    fn encodes_rgba_to_bottom_up_dib() {
+        // 2x2 RGBA: top row red/green, bottom row blue/white
+        let rgba: [u8; 16] = [
+            255, 0, 0, 255,   0, 255, 0, 255,
+            0, 0, 255, 255,   255, 255, 255, 128,
+        ];
+        let dib = encode_rgba_to_dib(2, 2, &rgba).unwrap();
+        assert_eq!(dib.len(), 40 + 16);
+        assert_eq!(u32::from_le_bytes(dib[0..4].try_into().unwrap()), 40);
+        assert_eq!(i32::from_le_bytes(dib[4..8].try_into().unwrap()), 2);
+        assert_eq!(i32::from_le_bytes(dib[8..12].try_into().unwrap()), 2);
+        // bottom-up first row should be blue (BGRA: 255,0,0,255) then white (255,255,255,128)
+        assert_eq!(&dib[40..48], &[255, 0, 0, 255, 255, 255, 255, 128]);
+        // second row should be red (BGRA: 0,0,255,255) then green (0,255,0,255)
+        assert_eq!(&dib[48..56], &[0, 0, 255, 255, 0, 255, 0, 255]);
+    }
+
+    #[test]
+    fn detects_extended_virtual_keys() {
+        assert!(is_extended_vk(0x25)); // Left
+        assert!(is_extended_vk(0x26)); // Up
+        assert!(is_extended_vk(0x27)); // Right
+        assert!(is_extended_vk(0x28)); // Down
+        assert!(is_extended_vk(0x2E)); // Delete
+        assert!(is_extended_vk(0x5B)); // LWin
+        assert!(!is_extended_vk(0x41)); // A
+        assert!(!is_extended_vk(0x0D)); // Enter
     }
 }

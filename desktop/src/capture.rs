@@ -3,6 +3,32 @@ use std::hash::{Hash, Hasher};
 
 use crate::protocol::{QualityPreset, WindowInfo, TARGET_PRIMARY_DESKTOP};
 
+fn is_ignored_system_window(title: &str, process_name: &str) -> bool {
+    let t = title.trim();
+    if matches!(
+        t,
+        "" | "Program Manager" | "Settings" | "Windows 输入体验" | "NVIDIA GeForce Overlay"
+    ) {
+        return true;
+    }
+    let proc_lower = process_name.to_ascii_lowercase();
+    if matches!(
+        proc_lower.as_str(),
+        "textinputhost.exe"
+            | "nvidia overlay.exe"
+            | "searchhost.exe"
+            | "shellexperiencehost.exe"
+            | "startmenuexperiencehost.exe"
+            | "lockapp.exe"
+    ) {
+        return true;
+    }
+    if proc_lower == "applicationframehost.exe" && t == "设置" {
+        return true;
+    }
+    false
+}
+
 /// 快速采样帧哈希防抖：画面无变化时不重复推送 JPEG
 pub fn frame_fingerprint(bgra_bytes: &[u8]) -> u64 {
     let mut hasher = DefaultHasher::new();
@@ -129,12 +155,15 @@ mod win_impl {
         let mut title_buf = vec![0u16; (title_len + 1) as usize];
         let copied = GetWindowTextW(hwnd, &mut title_buf);
         let title = String::from_utf16_lossy(&title_buf[..copied as usize]).trim().to_string();
-        if title.is_empty() || title == "Program Manager" || title == "Settings" {
+        if title.is_empty() {
             return BOOL(1);
         }
         let mut pid = 0u32;
         GetWindowThreadProcessId(hwnd, Some(&mut pid));
         let process_name = process_name_for_pid(pid);
+        if is_ignored_system_window(&title, &process_name) {
+            return BOOL(1);
+        }
         out.push(WindowInfo {
             id: (hwnd.0 as isize).to_string(),
             title,
@@ -311,5 +340,17 @@ mod tests {
         let bgra = vec![200u8; 64 * 64 * 4];
         let jpeg = encode_bgra_to_jpeg(&bgra, 64, 64, QualityPreset::Eco).unwrap();
         assert!(jpeg.starts_with(&[0xFF, 0xD8]));
+    }
+
+    #[test]
+    fn filters_system_overlay_windows() {
+        assert!(is_ignored_system_window("Windows 输入体验", "TextInputHost.exe"));
+        assert!(is_ignored_system_window("NVIDIA GeForce Overlay", "NVIDIA Overlay.exe"));
+        assert!(is_ignored_system_window("任意标题", "textinputhost.exe"));
+        assert!(is_ignored_system_window("设置", "ApplicationFrameHost.exe"));
+        assert!(is_ignored_system_window("Program Manager", "explorer.exe"));
+        assert!(!is_ignored_system_window("Sunbeam", "Antigravity.exe"));
+        assert!(!is_ignored_system_window("main.rs - Sunbeam", "Code.exe"));
+        assert!(!is_ignored_system_window("计算器", "ApplicationFrameHost.exe"));
     }
 }

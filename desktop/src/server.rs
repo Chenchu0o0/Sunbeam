@@ -17,12 +17,16 @@ use crate::capture::{capture_target_bgra, encode_bgra_to_jpeg, frame_fingerprint
 use crate::config::HostConfig;
 use crate::curtain::CurtainState;
 use crate::discovery::HostAddresses;
-use crate::input::{current_cursor_normalized, handle_key, handle_mouse, handle_text, is_process_elevated};
+use crate::input::{
+    current_cursor_normalized, handle_image_paste, handle_key, handle_mouse, handle_text,
+    is_process_elevated,
+};
 use crate::notifier::Notifier;
 use crate::power::KeepAwakeGuard;
 use crate::protocol::{
-    decode_binary_frame, encode_binary_frame, ClientMessage, QualityPreset, ServerMessage,
-    BIN_FRAME_PTY_IN, BIN_FRAME_PTY_OUT, BIN_FRAME_VIDEO,
+    decode_binary_frame, decode_image_paste_payload, encode_binary_frame, ClientMessage,
+    QualityPreset, ServerMessage, BIN_FRAME_IMAGE_PASTE, BIN_FRAME_PTY_IN, BIN_FRAME_PTY_OUT,
+    BIN_FRAME_VIDEO,
 };
 use crate::pty::PtyManager;
 
@@ -317,8 +321,57 @@ async fn handle_ws(socket: WebSocket, state: AppState) {
                         if state.paused.load(Ordering::Relaxed) {
                             continue;
                         }
-                        if let Some((BIN_FRAME_PTY_IN, sid, payload)) = decode_binary_frame(&bytes) {
-                            let _ = state.pty.write_input(sid, payload);
+                        if let Some((frame_type, sid, payload)) = decode_binary_frame(&bytes) {
+                            match frame_type {
+                                BIN_FRAME_PTY_IN => {
+                                    let _ = state.pty.write_input(sid, payload);
+                                }
+                                BIN_FRAME_IMAGE_PASTE => {
+                                    const MAX_IMAGE_BYTES: usize = 12 * 1024 * 1024;
+                                    if payload.len() > MAX_IMAGE_BYTES {
+                                        send_json(
+                                            &out_tx,
+                                            &ServerMessage::ImagePasteResult {
+                                                ok: false,
+                                                message: "图片过大（超过 12MB）".to_string(),
+                                            },
+                                        )
+                                        .await;
+                                        continue;
+                                    }
+                                    let Some((meta, img_slice)) = decode_image_paste_payload(payload) else {
+                                        send_json(
+                                            &out_tx,
+                                            &ServerMessage::ImagePasteResult {
+                                                ok: false,
+                                                message: "图片数据格式无效".to_string(),
+                                            },
+                                        )
+                                        .await;
+                                        continue;
+                                    };
+                                    let img_vec = img_slice.to_vec();
+                                    let tx = out_tx.clone();
+                                    tokio::spawn(async move {
+                                        let res = tokio::task::spawn_blocking(move || {
+                                            handle_image_paste(
+                                                meta.target.as_deref(),
+                                                &img_vec,
+                                                meta.caption.as_deref(),
+                                                meta.submit_enter,
+                                            )
+                                        })
+                                        .await;
+                                        let (ok, message) = match res {
+                                            Ok(Ok(msg)) => (true, msg),
+                                            Ok(Err(err)) => (false, err),
+                                            Err(e) => (false, format!("处理图片失败: {e}")),
+                                        };
+                                        send_json(&tx, &ServerMessage::ImagePasteResult { ok, message }).await;
+                                    });
+                                }
+                                _ => {}
+                            }
                         }
                     }
                     Message::Text(text) => {

@@ -124,6 +124,7 @@ final class SunbeamModel: ObservableObject {
     @Published var paused: Bool = false
     @Published var curtainEnabled: Bool = false
     @Published var hostElevated: Bool = false
+    @Published var isUploadingImage: Bool = false
     @Published var transientNotice: String?
     @Published var notifyFeedback: String?
 
@@ -637,6 +638,11 @@ final class SunbeamModel: ObservableObject {
             }
         case "notify.result":
             notifyFeedback = map["message"] as? String
+        case "image.paste.result":
+            isUploadingImage = false
+            if let msg = map["message"] as? String, !msg.isEmpty {
+                showNotice(msg, duration: 3.5)
+            }
         case "pong":
             lastPongAt = Date()
             if let ts = (map["ts"] as? NSNumber)?.int64Value {
@@ -799,6 +805,59 @@ final class SunbeamModel: ObservableObject {
 
     func sendText(_ text: String, submitEnter: Bool) {
         sendJSON(["type": "input.text", "target": activeTarget, "text": text, "submit_enter": submitEnter])
+    }
+
+    func sendImagePaste(_ image: UIImage, caption: String?, submitEnter: Bool) {
+        guard let wsTask, phase == .connected else {
+            showNotice("当前未连接到电脑，无法上传图片", duration: 3.5)
+            return
+        }
+        let prepared = Self.downscaleForUpload(image, maxLongSide: 1920)
+        guard let imageData = prepared.jpegData(compressionQuality: 0.82) ?? prepared.pngData() else {
+            showNotice("图片编码失败，请重试", duration: 3.0)
+            return
+        }
+        var meta: [String: Any] = [
+            "target": activeTarget,
+            "submit_enter": submitEnter,
+        ]
+        if let cap = caption?.trimmingCharacters(in: .whitespacesAndNewlines), !cap.isEmpty {
+            meta["caption"] = cap
+        }
+        guard let metaData = try? JSONSerialization.data(withJSONObject: meta) else {
+            showNotice("构造图片参数失败", duration: 3.0)
+            return
+        }
+        var body = Data(capacity: 4 + metaData.count + imageData.count)
+        var metaLenBE = UInt32(metaData.count).bigEndian
+        withUnsafeBytes(of: &metaLenBE) { body.append(contentsOf: $0) }
+        body.append(metaData)
+        body.append(imageData)
+
+        let frame = SunbeamBinary.encode(type: SunbeamBinary.imagePaste, sessionId: 0, payload: body)
+        isUploadingImage = true
+        wsTask.send(.data(frame)) { [weak self] error in
+            guard let error else { return }
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.isUploadingImage = false
+                self.showNotice("图片发送失败：\(error.localizedDescription)", duration: 3.5)
+            }
+        }
+    }
+
+    private static func downscaleForUpload(_ image: UIImage, maxLongSide: CGFloat) -> UIImage {
+        let size = image.size
+        let longSide = max(size.width, size.height)
+        guard longSide > maxLongSide, longSide > 0 else { return image }
+        let ratio = maxLongSide / longSide
+        let target = CGSize(width: floor(size.width * ratio), height: floor(size.height * ratio))
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1.0
+        let renderer = UIGraphicsImageRenderer(size: target, format: format)
+        return renderer.image { _ in
+            image.draw(in: CGRect(origin: .zero, size: target))
+        }
     }
 
     func createPty(shell: String = "powershell.exe") {

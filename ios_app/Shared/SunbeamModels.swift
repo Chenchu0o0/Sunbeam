@@ -229,6 +229,7 @@ enum SunbeamBinary {
     static let video: UInt8 = 0x01
     static let ptyOut: UInt8 = 0x02
     static let ptyIn: UInt8 = 0x03
+    static let imagePaste: UInt8 = 0x04
     static let primaryDesktop = "desktop:primary"
 
     static func encode(type: UInt8, sessionId: UInt32, payload: Data) -> Data {

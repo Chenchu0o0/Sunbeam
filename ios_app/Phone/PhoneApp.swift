@@ -21,6 +21,7 @@ private enum ActiveSheet: String, Identifiable {
     case pair
     case draftEditor
     case terminal
+    case imageUpload
 
     var id: String { rawValue }
 }
@@ -94,6 +95,10 @@ struct RemoteDesktopView: View {
             case .terminal:
                 TerminalSheet(model: model)
                     .presentationDetents([.fraction(0.88), .large])
+                    .presentationDragIndicator(.visible)
+            case .imageUpload:
+                ImageUploadSheet(model: model)
+                    .presentationDetents([.medium, .large])
                     .presentationDragIndicator(.visible)
             }
         }
@@ -233,6 +238,9 @@ struct RemoteDesktopView: View {
                 onOpenPhoneInput: {
                     manualPadOpen = false
                     phoneInputActive = true
+                },
+                onOpenImageUpload: {
+                    activeSheet = .imageUpload
                 }
             )
 
@@ -244,6 +252,9 @@ struct RemoteDesktopView: View {
                         onSend: { text in
                             model.recordHistory(text, kind: .sent)
                             model.sendText(text, submitEnter: model.submitEnter)
+                        },
+                        onOpenImageUpload: {
+                            activeSheet = .imageUpload
                         },
                         onDismiss: { phoneInputActive = false }
                     )

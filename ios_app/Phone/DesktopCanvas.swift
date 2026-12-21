@@ -6,6 +6,7 @@ struct DesktopCanvasStage: View {
     @Binding var manualPadOpen: Bool
     @Binding var fullscreen: Bool
     let onOpenPhoneInput: () -> Void
+    let onOpenImageUpload: () -> Void
 
     @State private var viewportRatio: CGFloat = 0.56
     @State private var zoomScale: CGFloat = 1.0
@@ -15,38 +16,54 @@ struct DesktopCanvasStage: View {
 
     var body: some View {
         if fullscreen {
-            ZStack(alignment: .bottomTrailing) {
+            ZStack(alignment: .bottom) {
                 canvasView(isFullscreen: true)
                     .ignoresSafeArea()
 
                 VStack(spacing: 10) {
-                    Button {
-                        withAnimation(.spring(duration: 0.35)) { manualPadOpen.toggle() }
-                    } label: {
-                        Image(systemName: "keyboard")
-                            .font(.system(size: 19, weight: .medium))
-                            .foregroundStyle(manualPadOpen ? .black : .white)
-                            .frame(width: 48, height: 48)
-                            .background(manualPadOpen ? AnyShapeStyle(Color.white) : AnyShapeStyle(.ultraThinMaterial), in: Circle())
+                    HStack {
+                        Spacer()
+                        VStack(spacing: 10) {
+                            Button {
+                                withAnimation(.spring(duration: 0.35)) { manualPadOpen.toggle() }
+                            } label: {
+                                Image(systemName: "keyboard")
+                                    .font(.system(size: 19, weight: .medium))
+                                    .foregroundStyle(manualPadOpen ? .black : .white)
+                                    .frame(width: 48, height: 48)
+                                    .background(manualPadOpen ? AnyShapeStyle(Color.white) : AnyShapeStyle(.ultraThinMaterial), in: Circle())
+                            }
+                            Button {
+                                withAnimation(.spring(duration: 0.35)) { fullscreen = false }
+                            } label: {
+                                Image(systemName: "arrow.down.right.and.arrow.up.left")
+                                    .font(.system(size: 18, weight: .medium))
+                                    .foregroundStyle(.white)
+                                    .frame(width: 48, height: 48)
+                                    .background(.ultraThinMaterial, in: Circle())
+                            }
+                        }
                     }
-                    Button {
-                        withAnimation(.spring(duration: 0.35)) { fullscreen = false }
-                    } label: {
-                        Image(systemName: "arrow.down.right.and.arrow.up.left")
-                            .font(.system(size: 18, weight: .medium))
-                            .foregroundStyle(.white)
-                            .frame(width: 48, height: 48)
-                            .background(.ultraThinMaterial, in: Circle())
+                    .padding(.horizontal, 14)
+
+                    if manualPadOpen {
+                        ManualGlassPad(
+                            model: model,
+                            dragLocked: $dragLocked
+                        )
+                        .frame(maxHeight: 330)
+                        .padding(.horizontal, 12)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
                     }
                 }
-                .padding(14)
+                .padding(.bottom, 14)
             }
         } else {
             GeometryReader { geo in
                 let totalH = max(0, geo.size.height)
                 let handleH: CGFloat = 40
                 let minCanvas: CGFloat = 120
-                let reserve: CGFloat = manualPadOpen ? 260 : 12
+                let reserve: CGFloat = manualPadOpen ? min(totalH * 0.56, 350) : 12
                 let available = max(minCanvas, totalH - handleH - reserve)
                 let canvasH = totalH > 40 ? min(available, max(minCanvas, totalH * viewportRatio)) : 0
 
@@ -74,6 +91,12 @@ struct DesktopCanvasStage: View {
                             Button(action: onOpenPhoneInput) {
                                 Image(systemName: "keyboard")
                                     .font(.system(size: 17))
+                                    .foregroundStyle(Station.ink.opacity(0.7))
+                                    .frame(width: 36, height: 36)
+                            }
+                            Button(action: onOpenImageUpload) {
+                                Image(systemName: "photo.on.rectangle.angled")
+                                    .font(.system(size: 16))
                                     .foregroundStyle(Station.ink.opacity(0.7))
                                     .frame(width: 36, height: 36)
                             }
@@ -231,9 +254,23 @@ struct DesktopCanvasStage: View {
                             triggerRipple(at: pt)
                             model.sendMouse(kind: "click", nx: Double(norm.x), ny: Double(norm.y), button: "right")
                         },
-                        onWheel: { delta in
+                        onWheel: { delta, startPt in
                             guard model.phase == .connected else { return }
-                            model.sendMouse(kind: "wheel", delta: delta)
+                            let norm = startPt.flatMap {
+                                CanvasGeometry.normalizedPoint(
+                                    for: $0,
+                                    fittedRect: fitRect,
+                                    containerSize: containerSize,
+                                    zoomScale: zoomScale,
+                                    panOffset: panOffset
+                                )
+                            }
+                            model.sendMouse(
+                                kind: "wheel",
+                                nx: norm.map { Double($0.x) },
+                                ny: norm.map { Double($0.y) },
+                                delta: delta
+                            )
                         }
                     )
                     .frame(width: containerSize.width, height: containerSize.height)
@@ -342,7 +379,7 @@ struct ManualGlassPad: View {
                         .foregroundStyle(dragLocked ? Station.online : Station.ink.opacity(0.4))
                 }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .frame(maxWidth: .infinity, minHeight: 68, maxHeight: .infinity)
             .contentShape(Rectangle())
             .gesture(
                 DragGesture(minimumDistance: 0)
@@ -534,7 +571,7 @@ private struct CanvasGestureOverlay: UIViewRepresentable {
     @Binding var panOffset: CGSize
     let onTap: (CGPoint) -> Void
     let onLongPress: (CGPoint) -> Void
-    let onWheel: (Int) -> Void
+    let onWheel: (Int, CGPoint?) -> Void
 
     func makeCoordinator() -> Coordinator {
         Coordinator(parent: self)
@@ -574,6 +611,8 @@ private struct CanvasGestureOverlay: UIViewRepresentable {
         private var pinchStartZoom: CGFloat = 1.0
         private var panStartOffset: CGSize = .zero
         private var wheelAccum: CGFloat = 0
+        private var wheelStartPoint: CGPoint?
+        private var wheelSentFirst = false
 
         init(parent: CanvasGestureOverlay) {
             self.parent = parent
@@ -632,6 +671,8 @@ private struct CanvasGestureOverlay: UIViewRepresentable {
             case .began:
                 panStartOffset = parent.panOffset
                 wheelAccum = 0
+                wheelStartPoint = gr.location(in: gr.view)
+                wheelSentFirst = false
             case .changed:
                 if parent.zoomScale > 1.05 {
                     let proposed = CGSize(
@@ -646,15 +687,19 @@ private struct CanvasGestureOverlay: UIViewRepresentable {
                     )
                 } else {
                     let deltaY = translation.y - wheelAccum
-                    if abs(deltaY) >= 10 {
-                        let steps = Int(deltaY / 10)
-                        wheelAccum += CGFloat(steps) * 10
+                    if abs(deltaY) >= 18 {
+                        let steps = Int(deltaY / 18)
+                        wheelAccum += CGFloat(steps) * 18
+                        let anchor = wheelSentFirst ? nil : wheelStartPoint
+                        wheelSentFirst = true
                         // 手指上滑 deltaY < 0 -> 滚轮向下（负值）；下滑 deltaY > 0 -> 滚轮向上（正值）
-                        parent.onWheel(steps * 120)
+                        parent.onWheel(steps * 120, anchor)
                     }
                 }
             case .ended, .cancelled, .failed:
                 wheelAccum = 0
+                wheelStartPoint = nil
+                wheelSentFirst = false
             default:
                 break
             }

@@ -1,4 +1,5 @@
 import AVFoundation
+import PhotosUI
 import SwiftUI
 
 // MARK: - 1:1 窗口选择器 WindowPickerSheet（带搜索框、查看主屏幕、隐私幕布、应用窗口）
@@ -6,6 +7,7 @@ struct WindowPickerSheet: View {
     @ObservedObject var model: SunbeamModel
     @Environment(\.dismiss) private var dismiss
     @State private var query = ""
+    @State private var refreshSpin = false
 
     private var filtered: [RemoteWindow] {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -42,12 +44,21 @@ struct WindowPickerSheet: View {
                             .foregroundStyle(Station.ink)
                     }
                     .tint(Station.online)
+                    .sensoryFeedback(.impact(flexibility: .soft, intensity: 0.8), trigger: model.curtainEnabled)
 
                     Button {
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
                         model.refreshWindows()
+                        withAnimation(.easeInOut(duration: 0.45)) {
+                            refreshSpin.toggle()
+                        }
                     } label: {
-                        Label("刷新窗口列表", systemImage: "arrow.clockwise")
-                            .foregroundStyle(Station.ink)
+                        HStack {
+                            Image(systemName: "arrow.clockwise")
+                                .rotationEffect(.degrees(refreshSpin ? 360 : 0))
+                            Text("刷新窗口列表")
+                        }
+                        .foregroundStyle(Station.ink)
                     }
                 }
 
@@ -94,12 +105,21 @@ struct WindowPickerSheet: View {
             .scrollContentBackground(.hidden)
             .background(Station.paper)
             .scrollDismissesKeyboard(.interactively)
+            .refreshable {
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                model.refreshWindows()
+                try? await Task.sleep(nanoseconds: 350_000_000)
+            }
             .searchable(text: $query, prompt: "搜索窗口或应用名")
             .navigationTitle("选择窗口")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("完成") { dismiss() }.foregroundStyle(Station.ink)
+                    Button("完成") {
+                        UISelectionFeedbackGenerator().selectionChanged()
+                        dismiss()
+                    }
+                    .foregroundStyle(Station.ink)
                 }
             }
         }
@@ -292,12 +312,14 @@ struct PhoneSettingsSheet: View {
                             }
                         }
                         .pickerStyle(.segmented)
+                        .sensoryFeedback(.selection, trigger: profile.quality)
 
                         Toggle("防止电脑自动息屏", isOn: Binding(
                             get: { model.keepAwake },
                             set: { model.setKeepAwake($0) }
                         ))
                         .tint(Station.online)
+                        .sensoryFeedback(.impact(flexibility: .soft, intensity: 0.8), trigger: model.keepAwake)
 
                         VStack(alignment: .leading, spacing: 6) {
                             HStack {
@@ -370,6 +392,7 @@ struct PhoneSettingsSheet: View {
                         Text("English (en_US)").tag("en_US")
                     }
                     .pickerStyle(.segmented)
+                    .sensoryFeedback(.selection, trigger: voice.localeId)
                 }
             }
             .scrollContentBackground(.hidden)
@@ -888,5 +911,184 @@ struct TerminalSheet: View {
         guard let id = selectedId, !cmdText.isEmpty else { return }
         model.sendPtyInput(id, text: cmdText + "\r")
         cmdText = ""
+    }
+}
+
+// MARK: - 选项 1：手机截图 / 图片上传到电脑对话框并发送（带预览 + 附带文字 + 自动回车开关）
+struct ImageUploadSheet: View {
+    @ObservedObject var model: SunbeamModel
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var pickedItem: PhotosPickerItem?
+    @State private var selectedImage: UIImage?
+    @State private var caption = ""
+    @State private var autoSend = true
+    @State private var hintMessage: String?
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if let hint = hintMessage {
+                    Text(hint)
+                        .font(.footnote)
+                        .foregroundStyle(Station.danger)
+                }
+
+                Section("选择截图或图片") {
+                    HStack(spacing: 10) {
+                        PhotosPicker(selection: $pickedItem, matching: .images) {
+                            HStack {
+                                Spacer()
+                                Label("从相册选择", systemImage: "photo.on.rectangle")
+                                    .font(.subheadline.weight(.medium))
+                                Spacer()
+                            }
+                            .frame(minHeight: 40)
+                            .foregroundStyle(Station.ink)
+                            .background(Color.black.opacity(0.06), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+
+                        Button {
+                            readClipboardImage()
+                        } label: {
+                            HStack {
+                                Spacer()
+                                Label("剪贴板截图", systemImage: "doc.on.clipboard")
+                                    .font(.subheadline.weight(.medium))
+                                Spacer()
+                            }
+                            .frame(minHeight: 40)
+                            .foregroundStyle(Station.ink)
+                            .background(Color.black.opacity(0.06), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .listRowInsets(EdgeInsets(top: 10, leading: 14, bottom: 10, trailing: 14))
+                }
+
+                if let img = selectedImage {
+                    Section("预览") {
+                        VStack(alignment: .leading, spacing: 10) {
+                            ZStack(alignment: .topTrailing) {
+                                Image(uiImage: img)
+                                    .resizable()
+                                    .scaledToFit()
+                                    .frame(maxWidth: .infinity, maxHeight: 220)
+                                    .background(Color.black.opacity(0.04))
+                                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+
+                                Button {
+                                    selectedImage = nil
+                                    pickedItem = nil
+                                } label: {
+                                    Image(systemName: "xmark")
+                                        .font(.system(size: 11, weight: .bold))
+                                        .foregroundStyle(.white)
+                                        .frame(width: 26, height: 26)
+                                        .background(Color.black.opacity(0.55), in: Circle())
+                                }
+                                .buttonStyle(.plain)
+                                .padding(8)
+                            }
+
+                            Text("像素尺寸：\(Int(img.size.width * img.scale)) × \(Int(img.size.height * img.scale))（发送前自动压缩至 ≤1920px）")
+                                .font(.caption2)
+                                .foregroundStyle(Station.ink.opacity(0.55))
+                        }
+                        .padding(.vertical, 4)
+                    }
+                }
+
+                Section("发送选项") {
+                    TextField("附带文字说明（可选）…", text: $caption)
+                        .submitLabel(.done)
+
+                    Toggle("粘贴后自动回车发送", isOn: $autoSend)
+                        .tint(Station.online)
+                        .sensoryFeedback(.impact(flexibility: .soft, intensity: 0.8), trigger: autoSend)
+                }
+
+                Section {
+                    Button {
+                        uploadNow()
+                    } label: {
+                        HStack {
+                            Spacer()
+                            if model.isUploadingImage {
+                                ProgressView().tint(.white)
+                            } else {
+                                Label(
+                                    autoSend ? "上传并发送" : "上传并粘贴到对话框",
+                                    systemImage: autoSend ? "paperplane.fill" : "doc.on.clipboard.fill"
+                                )
+                                .font(.headline)
+                            }
+                            Spacer()
+                        }
+                    }
+                    .buttonStyle(StationKey(primary: true))
+                    .disabled(selectedImage == nil || model.isUploadingImage)
+                    .listRowBackground(Color.clear)
+                    .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
+                }
+            }
+            .scrollContentBackground(.hidden)
+            .background(Station.paper)
+            .scrollDismissesKeyboard(.interactively)
+            .navigationTitle("上传截图到对话框")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("关闭") { dismiss() }
+                        .foregroundStyle(Station.ink)
+                }
+            }
+        }
+        .preferredColorScheme(.light)
+        .onAppear {
+            autoSend = model.submitEnter
+            if selectedImage == nil, UIPasteboard.general.hasImages {
+                selectedImage = UIPasteboard.general.image
+            }
+        }
+        .onChange(of: pickedItem) { _, newItem in
+            guard let newItem else { return }
+            hintMessage = nil
+            Task {
+                if let data = try? await newItem.loadTransferable(type: Data.self),
+                   let img = UIImage(data: data) {
+                    await MainActor.run {
+                        selectedImage = img
+                    }
+                } else {
+                    await MainActor.run {
+                        hintMessage = "无法读取所选图片，请换一张重试"
+                    }
+                }
+            }
+        }
+    }
+
+    private func readClipboardImage() {
+        hintMessage = nil
+        if let img = UIPasteboard.general.image {
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            selectedImage = img
+        } else {
+            hintMessage = "剪贴板暂无图片（截屏后点击「拷贝」即可直接读取）"
+        }
+    }
+
+    private func uploadNow() {
+        guard let img = selectedImage else { return }
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        let trimmedCaption = caption.trimmingCharacters(in: .whitespacesAndNewlines)
+        model.sendImagePaste(
+            img,
+            caption: trimmedCaption.isEmpty ? nil : trimmedCaption,
+            submitEnter: autoSend
+        )
+        dismiss()
     }
 }

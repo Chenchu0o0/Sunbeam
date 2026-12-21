@@ -312,11 +312,12 @@ struct PhoneInputBar: View {
     @Binding var text: String
     let submitEnter: Bool
     let onSend: (String) -> Void
+    let onOpenImageUpload: () -> Void
     let onDismiss: () -> Void
     @FocusState private var focused: Bool
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 6) {
             Button {
                 focused = false
                 onDismiss()
@@ -324,7 +325,17 @@ struct PhoneInputBar: View {
                 Image(systemName: "keyboard.chevron.compact.down")
                     .font(.system(size: 20))
                     .foregroundStyle(Station.ink)
-                    .frame(width: 44, height: 44)
+                    .frame(width: 40, height: 44)
+            }
+
+            Button {
+                focused = false
+                onOpenImageUpload()
+            } label: {
+                Image(systemName: "photo.on.rectangle.angled")
+                    .font(.system(size: 18))
+                    .foregroundStyle(Station.ink)
+                    .frame(width: 36, height: 44)
             }
 
             TextField("输入指令…", text: $text)

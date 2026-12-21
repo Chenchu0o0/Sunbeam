@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 pub const BIN_FRAME_VIDEO: u8 = 0x01;
 pub const BIN_FRAME_PTY_OUT: u8 = 0x02;
 pub const BIN_FRAME_PTY_IN: u8 = 0x03;
+pub const BIN_FRAME_IMAGE_PASTE: u8 = 0x04;
 
 /// 二进制帧头长度: 1 字节类型 + 4 字节大端 session_id
 pub const BIN_HEADER_LEN: usize = 5;
@@ -28,6 +29,28 @@ pub fn decode_binary_frame(bytes: &[u8]) -> Option<(u8, u32, &[u8])> {
     let frame_type = bytes[0];
     let session_id = u32::from_be_bytes([bytes[1], bytes[2], bytes[3], bytes[4]]);
     Some((frame_type, session_id, &bytes[BIN_HEADER_LEN..]))
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ImagePasteMeta {
+    pub target: Option<String>,
+    pub caption: Option<String>,
+    #[serde(default)]
+    pub submit_enter: bool,
+}
+
+/// 解码图片粘贴二进制负载 `[meta_len: u32 BE][meta_json][image_bytes...]`
+pub fn decode_image_paste_payload(payload: &[u8]) -> Option<(ImagePasteMeta, &[u8])> {
+    if payload.len() < 4 {
+        return None;
+    }
+    let meta_len = u32::from_be_bytes([payload[0], payload[1], payload[2], payload[3]]) as usize;
+    let img_start = 4usize.checked_add(meta_len)?;
+    if payload.len() <= img_start {
+        return None;
+    }
+    let meta: ImagePasteMeta = serde_json::from_slice(&payload[4..img_start]).ok()?;
+    Some((meta, &payload[img_start..]))
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
@@ -229,6 +252,11 @@ pub enum ServerMessage {
         ok: bool,
         message: String,
     },
+    #[serde(rename = "image.paste.result")]
+    ImagePasteResult {
+        ok: bool,
+        message: String,
+    },
     Error {
         message: String,
     },
@@ -264,6 +292,30 @@ mod tests {
     #[test]
     fn binary_frame_rejects_short() {
         assert!(decode_binary_frame(&[1, 2, 3]).is_none());
+    }
+
+    #[test]
+    fn image_paste_payload_roundtrip_and_rejects_invalid() {
+        let meta = r#"{"target":"desktop:primary","caption":"看看这个报错","submit_enter":true}"#;
+        let meta_bytes = meta.as_bytes();
+        let img = b"\xff\xd8\xff\xe0fakejpeg";
+        let mut payload = Vec::new();
+        payload.extend_from_slice(&(meta_bytes.len() as u32).to_be_bytes());
+        payload.extend_from_slice(meta_bytes);
+        payload.extend_from_slice(img);
+
+        let (parsed, out_img) = decode_image_paste_payload(&payload).unwrap();
+        assert_eq!(parsed.target.as_deref(), Some(TARGET_PRIMARY_DESKTOP));
+        assert_eq!(parsed.caption.as_deref(), Some("看看这个报错"));
+        assert!(parsed.submit_enter);
+        assert_eq!(out_img, img);
+
+        assert!(decode_image_paste_payload(&[0, 0]).is_none());
+        assert!(decode_image_paste_payload(&[0, 0, 0, 10, b'{', b'}']).is_none());
+        let mut empty_img = Vec::new();
+        empty_img.extend_from_slice(&2u32.to_be_bytes());
+        empty_img.extend_from_slice(b"{}");
+        assert!(decode_image_paste_payload(&empty_img).is_none());
     }
 
     #[test]
