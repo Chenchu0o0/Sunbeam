@@ -429,7 +429,7 @@ final class SunbeamModel: ObservableObject {
             allowSystemTrust: endpoint.usesSystemTrust
         )
         let cfg = URLSessionConfiguration.ephemeral
-        cfg.timeoutIntervalForRequest = endpoint.usesSystemTrust ? 3.0 : 1.5
+        cfg.timeoutIntervalForRequest = (endpoint.kind == .lan) ? 1.5 : 5.0
         let session = URLSession(configuration: cfg, delegate: delegate, delegateQueue: nil)
         defer { session.invalidateAndCancel() }
         let start = Date()
@@ -454,8 +454,7 @@ final class SunbeamModel: ObservableObject {
     private func pickBestEndpoint(for profile: HostProfile) async -> (HostEndpoint, Int)? {
         let candidates = profile.candidates
         guard !candidates.isEmpty else { return nil }
-        var best: (HostEndpoint, Int)?
-        await withTaskGroup(of: (HostEndpoint, Int?).self) { group in
+        return await withTaskGroup(of: (HostEndpoint, Int?).self) { group in
             for ep in candidates {
                 group.addTask {
                     let rtt = await self.measureRtt(endpoint: ep, fingerprint: profile.fingerprint)
@@ -464,15 +463,21 @@ final class SunbeamModel: ObservableObject {
             }
             for await (ep, rtt) in group {
                 if let rtt {
-                    if let current = best {
-                        if rtt < current.1 { best = (ep, rtt) }
-                    } else {
-                        best = (ep, rtt)
-                    }
+                    group.cancelAll()
+                    return (ep, rtt)
                 }
             }
+            return nil
         }
-        return best
+    }
+
+    /// 所有探测暂时超时时的智能兜底：优先尝试跨网线路（Tailscale / 自定义直连）并按重试次数轮询
+    private func fallbackEndpoint(for profile: HostProfile, attempt: Int) -> HostEndpoint {
+        let candidates = profile.candidates
+        let wanFirst = candidates.filter { $0.kind != .lan } + candidates.filter { $0.kind == .lan }
+        let ordered = wanFirst.isEmpty ? candidates : wanFirst
+        let index = abs(attempt) % ordered.count
+        return ordered[index]
     }
 
     // MARK: - Smart Dial + WSS
@@ -492,7 +497,7 @@ final class SunbeamModel: ObservableObject {
         }
 
         let best = await pickBestEndpoint(for: profile)
-        let chosen = best?.0 ?? candidates[0]
+        let chosen = best?.0 ?? fallbackEndpoint(for: profile, attempt: 0)
         activeRoute = chosen.kind
         activeEndpoint = chosen
         rttMs = best?.1
@@ -513,6 +518,7 @@ final class SunbeamModel: ObservableObject {
         let session = URLSession(configuration: .ephemeral, delegate: delegate, delegateQueue: nil)
         wsSession = session
         let task = session.webSocketTask(with: url)
+        task.maximumMessageSize = 16 * 1024 * 1024
         wsTask = task
         task.resume()
 
@@ -725,7 +731,7 @@ final class SunbeamModel: ObservableObject {
             guard let self, !Task.isCancelled, !self.manualDisconnect else { return }
             let latestProfile = self.activeProfile ?? profile
             let best = await self.pickBestEndpoint(for: latestProfile)
-            let chosen = best?.0 ?? endpoint
+            let chosen = best?.0 ?? (latestProfile.candidates.isEmpty ? endpoint : self.fallbackEndpoint(for: latestProfile, attempt: self.reconnectAttempt))
             if let rtt = best?.1 {
                 self.rttMs = rtt
             }
