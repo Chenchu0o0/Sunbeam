@@ -5,10 +5,11 @@ struct SunbeamApp: App {
     @StateObject private var model = SunbeamModel()
     @StateObject private var voice = VoiceEngine()
     @StateObject private var entitlement = EntitlementManager()
+    @StateObject private var updater = UpdateChecker()
 
     var body: some Scene {
         WindowGroup {
-            RemoteDesktopView(model: model, voice: voice, entitlement: entitlement)
+            RemoteDesktopView(model: model, voice: voice, entitlement: entitlement, updater: updater)
                 .preferredColorScheme(.light)
         }
     }
@@ -34,6 +35,7 @@ struct RemoteDesktopView: View {
     @ObservedObject var model: SunbeamModel
     @ObservedObject var voice: VoiceEngine
     @ObservedObject var entitlement: EntitlementManager
+    @ObservedObject var updater: UpdateChecker
     @Environment(\.scenePhase) private var scenePhase
 
     @State private var manualPadOpen = false
@@ -95,7 +97,7 @@ struct RemoteDesktopView: View {
                     .presentationDetents([.medium, .fraction(0.92)])
                     .presentationDragIndicator(.visible)
             case .settings:
-                PhoneSettingsSheet(model: model, voice: voice, entitlement: entitlement, onOpenPaywall: {
+                PhoneSettingsSheet(model: model, voice: voice, entitlement: entitlement, updater: updater, onOpenPaywall: {
                     pendingSheetAfterDismiss = .subscription
                     activeSheet = nil
                 })
@@ -125,6 +127,9 @@ struct RemoteDesktopView: View {
                     .presentationDetents([.fraction(0.92), .large])
                     .presentationDragIndicator(.visible)
             }
+        }
+        .task {
+            await updater.checkSilentlyIfNeeded()
         }
         .onChange(of: scenePhase) { _, newPhase in
             if newPhase == .background {
@@ -166,7 +171,7 @@ struct RemoteDesktopView: View {
                         topIcon("terminal", active: false) { activeSheet = .terminal }
                         topIcon("clock.arrow.circlepath", active: false) { activeSheet = .history }
                         topIcon("qrcode.viewfinder", active: false) { activeSheet = .pair }
-                        topIcon("gearshape", active: false) { activeSheet = .settings }
+                        topIcon("gearshape", active: false, showDot: updater.hasUpdate) { activeSheet = .settings }
                     }
 
                     // 一体化分段状态栏（左侧窗口目标 | 0.5pt 发丝分隔 | 右侧设备状态）
@@ -350,7 +355,7 @@ struct RemoteDesktopView: View {
                     Spacer()
                     topIcon("clock.arrow.circlepath", active: false) { activeSheet = .history }
                     topIcon("qrcode.viewfinder", active: false) { activeSheet = .pair }
-                    topIcon("gearshape", active: false) { activeSheet = .settings }
+                    topIcon("gearshape", active: false, showDot: updater.hasUpdate) { activeSheet = .settings }
                 }
                 .padding(.horizontal, 16)
                 .padding(.top, 6)
@@ -425,20 +430,30 @@ struct RemoteDesktopView: View {
         }
     }
 
-    private func topIcon(_ name: String, active: Bool, action: @escaping () -> Void) -> some View {
+    private func topIcon(_ name: String, active: Bool, showDot: Bool = false, action: @escaping () -> Void) -> some View {
         Button {
             UISelectionFeedbackGenerator().selectionChanged()
             action()
         } label: {
-            Image(systemName: name)
-                .font(.system(size: 16, weight: .regular))
-                .foregroundStyle(active ? .white : SunbeamTheme.ink)
-                .frame(width: 30, height: 30)
-                .background(
-                    active ? SunbeamTheme.graphite : .clear,
-                    in: RoundedRectangle(cornerRadius: 8, style: .continuous)
-                )
-                .frame(width: 34, height: 38)
+            ZStack(alignment: .topTrailing) {
+                Image(systemName: name)
+                    .font(.system(size: 16, weight: .regular))
+                    .foregroundStyle(active ? .white : SunbeamTheme.ink)
+                    .frame(width: 30, height: 30)
+                    .background(
+                        active ? SunbeamTheme.graphite : .clear,
+                        in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    )
+
+                if showDot {
+                    Circle()
+                        .fill(SunbeamTheme.danger)
+                        .frame(width: 6.5, height: 6.5)
+                        .overlay(Circle().stroke(SunbeamTheme.canvas, lineWidth: 1.2))
+                        .offset(x: -1, y: 2)
+                }
+            }
+            .frame(width: 34, height: 38)
         }
     }
 }

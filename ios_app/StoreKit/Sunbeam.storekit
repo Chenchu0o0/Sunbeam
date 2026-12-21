@@ -82,9 +82,9 @@
           "codeOffers" : [
 
           ],
-          "displayPrice" : "12.00",
+          "displayPrice" : "19.00",
           "familyShareable" : false,
-          "groupNumber" : 2,
+          "groupNumber" : 3,
           "internalID" : "B2001001",
           "introductoryOffer" : {
             "internalID" : "C2001001",
@@ -94,12 +94,12 @@
           },
           "localizations" : [
             {
-              "description" : "按月自动续费，可随时取消",
+              "description" : "首 7 天免费试用，随后按月自动续费，可随时取消",
               "displayName" : "月度订阅",
               "locale" : "zh_CN"
             },
             {
-              "description" : "Auto-renews monthly, cancel anytime",
+              "description" : "7-day free trial, then auto-renews monthly",
               "displayName" : "Monthly Plan",
               "locale" : "en_US"
             }
@@ -117,24 +117,47 @@
           "codeOffers" : [
 
           ],
-          "displayPrice" : "98.00",
+          "displayPrice" : "49.00",
+          "familyShareable" : false,
+          "groupNumber" : 2,
+          "internalID" : "B2001003",
+          "localizations" : [
+            {
+              "description" : "按季度自动续费，相比月付立省约 14%，可随时取消",
+              "displayName" : "季度订阅",
+              "locale" : "zh_CN"
+            },
+            {
+              "description" : "Auto-renews quarterly, save ~14%, cancel anytime",
+              "displayName" : "Quarterly Plan",
+              "locale" : "en_US"
+            }
+          ],
+          "productID" : "com.sunbeam.app.premium.quarterly",
+          "recurringSubscriptionPeriod" : "P3M",
+          "referenceName" : "Sunbeam Premium Quarterly",
+          "subscriptionGroupID" : "A1E9C401",
+          "type" : "RecurringSubscription"
+        },
+        {
+          "adHocOffers" : [
+
+          ],
+          "codeOffers" : [
+
+          ],
+          "displayPrice" : "99.00",
           "familyShareable" : false,
           "groupNumber" : 1,
           "internalID" : "B2001002",
-          "introductoryOffer" : {
-            "internalID" : "C2001002",
-            "numberOfPeriods" : 1,
-            "paymentMode" : "free",
-            "subscriptionPeriod" : "P1W"
-          },
           "localizations" : [
             {
-              "description" : "按年自动续费，性价比更高，可随时取消",
+              "description" : "按年自动续费，相比月付立省约 57%，可随时取消",
               "displayName" : "年度订阅",
               "locale" : "zh_CN"
             },
             {
-              "description" : "Auto-renews yearly, best value, cancel anytime",
+              "description" : "Auto-renews yearly, save ~57%, cancel anytime",
               "displayName" : "Yearly Plan",
               "locale" : "en_US"
             }

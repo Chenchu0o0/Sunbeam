@@ -42,6 +42,7 @@ enum PremiumFeature: String, CaseIterable, Identifiable {
 /// StoreKit 2 自动续费订阅档位定义
 enum SunbeamSubscriptionPlan: String, CaseIterable, Identifiable {
     case monthly = "com.sunbeam.app.premium.monthly"
+    case quarterly = "com.sunbeam.app.premium.quarterly"
     case yearly = "com.sunbeam.app.premium.yearly"
 
     var id: String { rawValue }
@@ -51,6 +52,7 @@ enum SunbeamSubscriptionPlan: String, CaseIterable, Identifiable {
     var displayTitle: String {
         switch self {
         case .monthly: return "月度订阅"
+        case .quarterly: return "季度订阅"
         case .yearly: return "年度订阅"
         }
     }
@@ -62,7 +64,8 @@ enum SunbeamSubscriptionPlan: String, CaseIterable, Identifiable {
     var sortOrder: Int {
         switch self {
         case .monthly: return 0
-        case .yearly: return 1
+        case .quarterly: return 1
+        case .yearly: return 2
         }
     }
 }
@@ -262,7 +265,6 @@ final class EntitlementManager: ObservableObject {
     /// 供订阅页统一渲染的方案列表
     var displayOffers: [SubscriptionOfferItem] {
         if !products.isEmpty {
-            let savingHint = computeAnnualSavingHint()
             return products.map { product in
                 let plan = SunbeamSubscriptionPlan(rawValue: product.id)
                 return SubscriptionOfferItem(
@@ -271,7 +273,7 @@ final class EntitlementManager: ObservableObject {
                     displayPrice: product.displayPrice,
                     periodLabel: periodLabel(for: product),
                     trialBadge: introductoryOfferBadge(for: product),
-                    savingHint: plan == .yearly ? savingHint : nil,
+                    savingHint: computeSavingHint(for: plan),
                     isRecommended: plan?.isRecommended ?? false,
                     storeProduct: product
                 )
@@ -282,7 +284,7 @@ final class EntitlementManager: ObservableObject {
             SubscriptionOfferItem(
                 id: SunbeamSubscriptionPlan.monthly.rawValue,
                 title: "月度订阅",
-                displayPrice: "¥12.00",
+                displayPrice: "¥19.00",
                 periodLabel: "/ 月",
                 trialBadge: "首 7 天免费试用",
                 savingHint: nil,
@@ -290,12 +292,22 @@ final class EntitlementManager: ObservableObject {
                 storeProduct: nil
             ),
             SubscriptionOfferItem(
+                id: SunbeamSubscriptionPlan.quarterly.rawValue,
+                title: "季度订阅",
+                displayPrice: "¥49.00",
+                periodLabel: "/ 季",
+                trialBadge: nil,
+                savingHint: "相比月付立省约 14%",
+                isRecommended: false,
+                storeProduct: nil
+            ),
+            SubscriptionOfferItem(
                 id: SunbeamSubscriptionPlan.yearly.rawValue,
                 title: "年度订阅",
-                displayPrice: "¥98.00",
+                displayPrice: "¥99.00",
                 periodLabel: "/ 年",
-                trialBadge: "首 7 天免费试用",
-                savingHint: "相比月付立省约 32%",
+                trialBadge: nil,
+                savingHint: "相比月付立省约 57%",
                 isRecommended: true,
                 storeProduct: nil
             ),
@@ -521,9 +533,15 @@ final class EntitlementManager: ObservableObject {
     private func applyPreviewSubscription(productID: String) {
         let plan = SunbeamSubscriptionPlan(rawValue: productID) ?? .yearly
         let cal = Calendar.current
-        let expiry = plan == .yearly
-            ? (cal.date(byAdding: .year, value: 1, to: Date()) ?? Date())
-            : (cal.date(byAdding: .month, value: 1, to: Date()) ?? Date())
+        let expiry: Date
+        switch plan {
+        case .monthly:
+            expiry = cal.date(byAdding: .month, value: 1, to: Date()) ?? Date()
+        case .quarterly:
+            expiry = cal.date(byAdding: .month, value: 3, to: Date()) ?? Date()
+        case .yearly:
+            expiry = cal.date(byAdding: .year, value: 1, to: Date()) ?? Date()
+        }
         let dateStr = Self.dateFormatter.string(from: expiry)
 
         isPremium = true
@@ -556,21 +574,25 @@ final class EntitlementManager: ObservableObject {
         switch period.unit {
         case .day: return period.value == 1 ? "/ 天" : "/ \(period.value) 天"
         case .week: return period.value == 1 ? "/ 周" : "/ \(period.value) 周"
-        case .month: return period.value == 1 ? "/ 月" : "/ \(period.value) 个月"
+        case .month:
+            if period.value == 3 { return "/ 季" }
+            return period.value == 1 ? "/ 月" : "/ \(period.value) 个月"
         case .year: return period.value == 1 ? "/ 年" : "/ \(period.value) 年"
         @unknown default: return ""
         }
     }
 
-    private func computeAnnualSavingHint() -> String? {
-        guard let monthly = products.first(where: { $0.id == SunbeamSubscriptionPlan.monthly.rawValue }),
-              let yearly = products.first(where: { $0.id == SunbeamSubscriptionPlan.yearly.rawValue }) else {
+    private func computeSavingHint(for plan: SunbeamSubscriptionPlan?) -> String? {
+        guard let plan, plan != .monthly,
+              let monthly = products.first(where: { $0.id == SunbeamSubscriptionPlan.monthly.rawValue }),
+              let target = products.first(where: { $0.id == plan.rawValue }) else {
             return nil
         }
-        let yearlyBaseline = NSDecimalNumber(decimal: monthly.price * 12).doubleValue
-        let yearlyActual = NSDecimalNumber(decimal: yearly.price).doubleValue
-        guard yearlyBaseline > 0, yearlyActual < yearlyBaseline else { return nil }
-        let percent = Int(round((1.0 - yearlyActual / yearlyBaseline) * 100.0))
+        let months: Decimal = (plan == .quarterly) ? 3 : 12
+        let baseline = NSDecimalNumber(decimal: monthly.price * months).doubleValue
+        let actual = NSDecimalNumber(decimal: target.price).doubleValue
+        guard baseline > 0, actual < baseline else { return nil }
+        let percent = Int(round((1.0 - actual / baseline) * 100.0))
         return percent > 0 ? "相比月付立省约 \(percent)%" : nil
     }
 

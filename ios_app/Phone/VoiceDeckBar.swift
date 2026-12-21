@@ -34,20 +34,21 @@ struct VoiceDeckBar: View {
             }
 
             HStack(spacing: 8) {
-                // 主语音控制键（超椭圆圆角矩形 18pt，高 56pt）
+                let activeRecording = pressing || voice.isListening
+                // 主语音控制键（超椭圆圆角矩形 18pt，高 56pt；按触瞬时响应零阻尼）
                 HStack(spacing: 12) {
-                    Image(systemName: canceling ? "xmark.circle.fill" : (voice.isListening ? "waveform" : "mic.fill"))
+                    Image(systemName: canceling ? "xmark.circle.fill" : (activeRecording ? "waveform" : "mic.fill"))
                         .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(.white.opacity(voice.isListening ? 1.0 : 0.85))
+                        .foregroundStyle(.white.opacity(activeRecording ? 1.0 : 0.85))
                         .frame(width: 22)
 
-                    Text(canceling ? "松开取消" : (voice.isListening ? "松开完成" : "按住说话"))
+                    Text(canceling ? "松开取消" : (activeRecording ? "松开完成" : (voice.isFinalizing ? "收尾识别…" : "按住说话")))
                         .font(.system(size: 16, weight: .semibold, design: .rounded))
                         .foregroundStyle(.white)
 
                     Spacer(minLength: 4)
 
-                    SignalMeter(level: voice.isListening ? voice.audioLevel : 0, active: voice.isListening)
+                    SignalMeter(level: activeRecording ? voice.audioLevel : 0, active: activeRecording)
                 }
                 .padding(.horizontal, 18)
                 .frame(maxWidth: .infinity)
@@ -58,9 +59,11 @@ struct VoiceDeckBar: View {
                 )
                 .overlay(
                     RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .stroke(Color.white.opacity(0.08), lineWidth: 0.5)
+                        .stroke(Color.white.opacity(activeRecording ? 0.18 : 0.08), lineWidth: 0.5)
                 )
-                .shadow(color: .black.opacity(voice.isListening ? 0.20 : 0.10), radius: voice.isListening ? 14 : 8, y: 4)
+                .shadow(color: .black.opacity(activeRecording ? 0.22 : 0.10), radius: activeRecording ? 14 : 8, y: 4)
+                .scaleEffect(pressing ? 0.985 : 1.0)
+                .animation(.easeOut(duration: 0.09), value: pressing)
                 .contentShape(Rectangle())
                 .gesture(
                     DragGesture(minimumDistance: 0)
@@ -70,7 +73,7 @@ struct VoiceDeckBar: View {
                                 canceling = false
                                 pressStart = Date()
                                 draftBeforeVoice = model.draftText.trimmingCharacters(in: .whitespacesAndNewlines)
-                                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                                UIImpactFeedbackGenerator(style: .light).impactOccurred()
                                 voice.start { recognized in
                                     guard !canceling else { return }
                                     let merged = draftBeforeVoice.isEmpty ? recognized : "\(draftBeforeVoice) \(recognized)"
@@ -80,16 +83,20 @@ struct VoiceDeckBar: View {
                             let shouldCancel = value.translation.height < -44
                             if shouldCancel != canceling {
                                 UISelectionFeedbackGenerator().selectionChanged()
-                                withAnimation(.easeOut(duration: 0.14)) {
+                                withAnimation(.easeOut(duration: 0.12)) {
                                     canceling = shouldCancel
                                 }
                             }
                         }
                         .onEnded { _ in
                             let held = Date().timeIntervalSince(pressStart ?? Date())
+                            let baseDraft = draftBeforeVoice
+                            let hasPartial = !voice.partialText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                             pressing = false
                             pressStart = nil
-                            if held < 0.28 && draftBeforeVoice.isEmpty && !canceling {
+
+                            // 仅在极短轻点（<0.20s）且未产生任何识别文本时进入编辑页，避免吞掉短句
+                            if held < 0.20 && baseDraft.isEmpty && !hasPartial && !canceling {
                                 voice.cancel()
                                 model.updateDraft("")
                                 onEditDraft()
@@ -98,13 +105,21 @@ struct VoiceDeckBar: View {
                             if canceling {
                                 canceling = false
                                 voice.cancel()
-                                model.updateDraft(draftBeforeVoice)
+                                model.updateDraft(baseDraft)
                                 return
                             }
-                            voice.stop()
-                            let final = model.draftText.trimmingCharacters(in: .whitespacesAndNewlines)
-                            if !final.isEmpty {
-                                model.recordHistory(final, kind: .voice)
+                            voice.stop { finalPartial in
+                                let trimmedPartial = finalPartial.trimmingCharacters(in: .whitespacesAndNewlines)
+                                if !trimmedPartial.isEmpty {
+                                    let merged = baseDraft.isEmpty ? trimmedPartial : "\(baseDraft) \(trimmedPartial)"
+                                    model.updateDraft(merged)
+                                    model.recordHistory(merged, kind: .voice)
+                                } else {
+                                    let current = model.draftText.trimmingCharacters(in: .whitespacesAndNewlines)
+                                    if !current.isEmpty {
+                                        model.recordHistory(current, kind: .voice)
+                                    }
+                                }
                             }
                         }
                 )
@@ -155,7 +170,7 @@ private struct SignalMeter: View {
                 Capsule()
                     .fill(Color.white.opacity(active ? 0.90 : 0.32))
                     .frame(width: 2.2, height: min(20, base + boost))
-                    .animation(.easeOut(duration: 0.1), value: level)
+                    .animation(.easeOut(duration: 0.06), value: level)
             }
         }
     }

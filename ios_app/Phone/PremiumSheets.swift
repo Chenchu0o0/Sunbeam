@@ -21,6 +21,9 @@ struct SubscriptionSheet: View {
 
     @State private var selectedOfferID: String = SunbeamSubscriptionPlan.yearly.rawValue
     @State private var showManageSubscriptions = false
+    #if SUNBEAM_PREVIEW_STORE
+    @State private var selectedOtherChannel: OtherPaymentChannel?
+    #endif
 
     private var selectedOffer: SubscriptionOfferItem? {
         if let matched = entitlement.displayOffers.first(where: { $0.id == selectedOfferID }) {
@@ -183,7 +186,7 @@ struct SubscriptionSheet: View {
                             .padding(.vertical, 12)
                             .listRowBackground(SunbeamTheme.surface)
                         } else {
-                            VStack(spacing: 10) {
+                            VStack(spacing: 8) {
                                 ForEach(entitlement.displayOffers, id: \.id) { offer in
                                     planCard(for: offer)
                                 }
@@ -192,6 +195,41 @@ struct SubscriptionSheet: View {
                             .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
                         }
                     }
+
+                    #if SUNBEAM_PREVIEW_STORE
+                    if entitlement.isUsingPreviewStore && !entitlement.displayOffers.isEmpty {
+                        Section("其他购买渠道") {
+                            ForEach(OtherPaymentChannel.allCases) { channel in
+                                Button {
+                                    UISelectionFeedbackGenerator().selectionChanged()
+                                    selectedOtherChannel = channel
+                                } label: {
+                                    HStack(spacing: 12) {
+                                        Image(systemName: channel.icon)
+                                            .font(.system(size: 15, weight: .semibold))
+                                            .foregroundStyle(SunbeamTheme.ink)
+                                            .frame(width: 30, height: 30)
+                                            .background(SunbeamTheme.subtleFill, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                        VStack(alignment: .leading, spacing: 1.5) {
+                                            Text(channel.title)
+                                                .font(.subheadline.weight(.medium))
+                                                .foregroundStyle(SunbeamTheme.ink)
+                                            Text(channel.subtitle)
+                                                .font(.caption2)
+                                                .foregroundStyle(SunbeamTheme.secondary)
+                                        }
+                                        Spacer()
+                                        Image(systemName: "chevron.right")
+                                            .font(.caption2.weight(.semibold))
+                                            .foregroundStyle(SunbeamTheme.secondary.opacity(0.6))
+                                    }
+                                    .padding(.vertical, 2)
+                                }
+                            }
+                        }
+                        .listRowBackground(SunbeamTheme.surface)
+                    }
+                    #endif
 
                     if let msg = entitlement.statusMessage {
                         Section {
@@ -287,6 +325,23 @@ struct SubscriptionSheet: View {
         }
         .preferredColorScheme(.light)
         .manageSubscriptionsSheet(isPresented: $showManageSubscriptions)
+        #if SUNBEAM_PREVIEW_STORE
+        .sheet(item: $selectedOtherChannel) { channel in
+            if let offer = selectedOffer {
+                OtherPaymentChannelSheet(
+                    channel: channel,
+                    offer: offer,
+                    entitlement: entitlement,
+                    onUnlocked: {
+                        selectedOtherChannel = nil
+                        dismiss()
+                    }
+                )
+                .presentationDetents([.fraction(0.46), .medium])
+                .presentationDragIndicator(.visible)
+            }
+        }
+        #endif
         .task {
             if entitlement.products.isEmpty {
                 await entitlement.loadProducts()
@@ -318,7 +373,7 @@ struct SubscriptionSheet: View {
     private var subscribeButtonTitle: String {
         guard let offer = selectedOffer else { return "立即订阅" }
         if offer.trialBadge != nil {
-            return "开始免费试用"
+            return "开始 7 天免费试用"
         }
         return "立即订阅 · \(offer.displayPrice)\(offer.periodLabel)"
     }
@@ -386,7 +441,7 @@ struct SubscriptionSheet: View {
                 }
             }
             .padding(.horizontal, 14)
-            .padding(.vertical, 13)
+            .padding(.vertical, 10)
             .background(SunbeamTheme.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 14, style: .continuous)
@@ -396,6 +451,113 @@ struct SubscriptionSheet: View {
         .buttonStyle(.plain)
     }
 }
+
+#if SUNBEAM_PREVIEW_STORE
+private enum OtherPaymentChannel: String, CaseIterable, Identifiable {
+    case wechat
+    case alipay
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .wechat: return "微信支付"
+        case .alipay: return "支付宝"
+        }
+    }
+
+    var subtitle: String {
+        switch self {
+        case .wechat: return "自签/外部渠道预览 · 支持扫码或授权续费"
+        case .alipay: return "自签/外部渠道预览 · 支持快捷支付"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .wechat: return "message.fill"
+        case .alipay: return "creditcard.fill"
+        }
+    }
+}
+
+private struct OtherPaymentChannelSheet: View {
+    let channel: OtherPaymentChannel
+    let offer: SubscriptionOfferItem
+    @ObservedObject var entitlement: EntitlementManager
+    let onUnlocked: () -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 18) {
+                VStack(spacing: 8) {
+                    Image(systemName: channel.icon)
+                        .font(.system(size: 24, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 52, height: 52)
+                        .background(SunbeamTheme.graphite, in: RoundedRectangle(cornerRadius: 15, style: .continuous))
+
+                    Text("通过\(channel.title)订阅")
+                        .font(.headline)
+                        .foregroundStyle(SunbeamTheme.ink)
+
+                    Text("当前所选方案：\(offer.title)（\(offer.displayPrice)\(offer.periodLabel)）")
+                        .font(.subheadline)
+                        .foregroundStyle(SunbeamTheme.secondary)
+                }
+                .padding(.top, 8)
+
+                Text("当前为无签自签预览包，可在下方直接模拟完成\(channel.title)并解锁全部 Premium 权益。正式上架 App Store 的版本会自动隐藏外部支付渠道，仅保留 Apple StoreKit 2 订阅（中国区 Apple ID 本身也可绑定微信/支付宝扣款）。")
+                    .font(.caption)
+                    .foregroundStyle(SunbeamTheme.secondary)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 12)
+                    .background(SunbeamTheme.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .stroke(SunbeamTheme.hairline, lineWidth: 0.6)
+                    )
+
+                Spacer(minLength: 4)
+
+                Button {
+                    UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                    Task {
+                        let ok = await entitlement.purchaseOffer(offer)
+                        if ok { onUnlocked() }
+                    }
+                } label: {
+                    HStack {
+                        Spacer()
+                        if entitlement.isPurchasing {
+                            ProgressView().tint(.white)
+                        } else {
+                            Text("模拟完成\(channel.title)并解锁")
+                                .font(.headline)
+                        }
+                        Spacer()
+                    }
+                }
+                .buttonStyle(SunbeamButtonStyle(primary: true))
+                .disabled(entitlement.isPurchasing)
+            }
+            .padding(20)
+            .background(SunbeamTheme.canvas)
+            .navigationTitle(channel.title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("关闭") { dismiss() }
+                        .foregroundStyle(SunbeamTheme.ink)
+                }
+            }
+        }
+        .preferredColorScheme(.light)
+    }
+}
+#endif
 
 // MARK: - AI 编程快捷宏 & 指令板 MacroBoardSheet
 struct MacroBoardSheet: View {
