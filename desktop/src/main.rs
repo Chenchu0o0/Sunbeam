@@ -18,7 +18,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::watch;
 
-use crate::auth::{build_pair_uri, render_ascii_qr, render_svg_qr, PairingState};
+use crate::auth::{build_pair_uri, render_svg_qr, PairingState};
 use crate::config::HostConfig;
 use crate::curtain::CurtainState;
 use crate::discovery::{detect_host_addresses, MdnsAdvertiser};
@@ -42,6 +42,39 @@ struct Cli {
     /// 刷新并打印新的配对二维码
     #[arg(long)]
     show_qr: bool,
+
+    /// 启动时不自动打开浏览器配对二维码
+    #[arg(long)]
+    no_browser: bool,
+}
+
+fn open_pair_qr_in_browser(
+    host_id: &str,
+    host_name: &str,
+    ips: &[String],
+    port: u16,
+    pin: &str,
+    fingerprint: &str,
+) {
+    let uri = build_pair_uri(host_id, host_name, ips, port, pin, fingerprint);
+    let html = render_pair_html(
+        host_name,
+        pin,
+        fingerprint,
+        ips,
+        port,
+        &render_svg_qr(&uri),
+    );
+    let path = std::env::temp_dir().join("sunbeam-pair.html");
+    if std::fs::write(&path, html).is_ok() {
+        #[cfg(windows)]
+        let _ = std::process::Command::new("cmd")
+            .args(["/C", "start", "", &path.to_string_lossy()])
+            .spawn();
+        println!("[Sunbeam] 已在浏览器打开高清配对二维码: {}", path.display());
+    } else {
+        println!("[Sunbeam] 写入配对二维码页面失败: {}", path.display());
+    }
 }
 
 #[cfg(windows)]
@@ -185,9 +218,9 @@ async fn main() {
         }
     });
 
-    // 打印启动摘要与配对二维码
+    // 打印清爽启动摘要并自动在浏览器打开高清矢量二维码
     let pin = pairing.lock().unwrap().pin().to_string();
-    let pair_uri = build_pair_uri(&host_id, &host_name, &addrs.all_ips(), port, &pin, &fingerprint);
+    let all_ips = addrs.all_ips();
     println!("============================================================");
     println!("  Sunbeam · Windows 桌面伴侣已启动");
     println!("  主机名称 : {host_name} ({host_id})");
@@ -199,12 +232,12 @@ async fn main() {
     }
     println!("  管理员权限: {}", if is_process_elevated() { "是（可遥控提权窗口）" } else { "否（仅可遥控普通权限窗口）" });
     println!("  证书指纹 : {fingerprint}");
-    println!("  配对 PIN : {pin}（10 分钟内有效，可随时按 R 刷新）");
-    println!("------------------------------------------------------------");
-    println!("{}", render_ascii_qr(&pair_uri));
-    println!("  配对链接 : {pair_uri}");
-    println!("  快捷键   : q 浏览器打开高清二维码 | p 暂停/恢复 | r 刷新PIN | x 吊销设备");
+    println!("  配对 PIN : {pin}（10 分钟内有效，可随时按 r 刷新）");
+    println!("  快捷键   : q 重新打开浏览器二维码 | p 暂停/恢复 | r 刷新PIN并更新二维码 | x 吊销设备");
     println!("============================================================");
+    if !cli.no_browser {
+        open_pair_qr_in_browser(&host_id, &host_name, &all_ips, port, &pin, &fingerprint);
+    }
 
     // 简易控制台交互命令（打开高清二维码页、暂停/恢复、刷新 PIN、吊销所有设备）
     let cmd_state = state.clone();
@@ -217,7 +250,7 @@ async fn main() {
                     let cfg = cmd_state.config.lock().unwrap().clone();
                     let cur_addrs = cmd_state.addresses.lock().unwrap().clone();
                     let cur_pin = cmd_state.pairing.lock().unwrap().pin().to_string();
-                    let uri = build_pair_uri(
+                    open_pair_qr_in_browser(
                         &cfg.host_id,
                         &cfg.host_name,
                         &cur_addrs.all_ips(),
@@ -225,22 +258,6 @@ async fn main() {
                         &cur_pin,
                         &cfg.cert_fingerprint,
                     );
-                    let html = render_pair_html(
-                        &cfg.host_name,
-                        &cur_pin,
-                        &cfg.cert_fingerprint,
-                        &cur_addrs.all_ips(),
-                        cfg.port,
-                        &render_svg_qr(&uri),
-                    );
-                    let path = std::env::temp_dir().join("sunbeam-pair.html");
-                    if std::fs::write(&path, html).is_ok() {
-                        #[cfg(windows)]
-                        let _ = std::process::Command::new("cmd")
-                            .args(["/C", "start", "", &path.to_string_lossy()])
-                            .spawn();
-                        println!("[Sunbeam] 已在浏览器打开高清配对二维码: {}", path.display());
-                    }
                 }
                 "p" => {
                     let prev = cmd_state.paused.load(Ordering::Relaxed);
@@ -255,7 +272,8 @@ async fn main() {
                     drop(p);
                     let cfg = cmd_state.config.lock().unwrap().clone();
                     let cur_addrs = cmd_state.addresses.lock().unwrap().clone();
-                    let uri = build_pair_uri(
+                    println!("[Sunbeam] 新配对 PIN: {new_pin}");
+                    open_pair_qr_in_browser(
                         &cfg.host_id,
                         &cfg.host_name,
                         &cur_addrs.all_ips(),
@@ -263,7 +281,6 @@ async fn main() {
                         &new_pin,
                         &cfg.cert_fingerprint,
                     );
-                    println!("[Sunbeam] 新配对 PIN: {new_pin}\n{}\n{uri}", render_ascii_qr(&uri));
                 }
                 "x" => {
                     {

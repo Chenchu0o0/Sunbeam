@@ -66,6 +66,7 @@ pub fn build_pair_uri(
 }
 
 /// 标准 ANSI 白底黑块双空格二维码（纯 ASCII 空格，在任何 Windows 黑框与中文字体下都笔直对齐、可秒扫）
+#[allow(dead_code)]
 pub fn render_ascii_qr(data: &str) -> String {
     let Ok(code) = QrCode::new(data.as_bytes()) else {
         return "[QR generation failed]".to_string();
