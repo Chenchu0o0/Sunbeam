@@ -112,6 +112,11 @@ struct MacroItem: Identifiable, Codable, Equatable {
     ]
 }
 
+enum LicenseActivationResult {
+    case success(String)
+    case failure(String)
+}
+
 /// 统一权限管理器：普通版全部基础功能免费；Premium 支持离线 Ed25519 激活码 & 本地体验切换（后续可无缝接 StoreKit 2）
 @MainActor
 final class EntitlementManager: ObservableObject {
@@ -173,7 +178,7 @@ final class EntitlementManager: ObservableObject {
     }
 
     /// 验证离线 Ed25519 激活码（格式：SBPRO-<base64url_payload>.<base64url_sig>）
-    func activateLicense(_ rawCode: String) -> Result<String, String> {
+    func activateLicense(_ rawCode: String) -> LicenseActivationResult {
         let trimmed = rawCode.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed.hasPrefix("SBPRO-") else {
             return .failure("激活码格式不正确（应以 SBPRO- 开头）")
