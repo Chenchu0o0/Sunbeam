@@ -220,7 +220,9 @@ struct WindowPickerSheet: View {
 // MARK: - 设备选择器 DeviceShelfSheet
 struct DeviceShelfSheet: View {
     @ObservedObject var model: SunbeamModel
+    @ObservedObject var entitlement: EntitlementManager
     let onOpenPair: () -> Void
+    let onRequirePremium: () -> Void
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -273,20 +275,38 @@ struct DeviceShelfSheet: View {
                 }
 
                 Section {
+                    let lockedMultiHost = !entitlement.canUse(.multiHost) && !model.hosts.isEmpty
                     Button {
+                        if lockedMultiHost {
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            onRequirePremium()
+                            return
+                        }
                         dismiss()
                         DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: onOpenPair)
                     } label: {
-                        HStack {
+                        HStack(spacing: 6) {
                             Spacer()
                             Label("扫描二维码绑定新电脑", systemImage: "qrcode.viewfinder")
                                 .font(.headline)
+                            if lockedMultiHost {
+                                Text("PRO")
+                                    .font(.system(size: 9.5, weight: .bold, design: .rounded))
+                                    .foregroundStyle(SunbeamTheme.ink)
+                                    .padding(.horizontal, 5)
+                                    .padding(.vertical, 2)
+                                    .background(Color.white, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                            }
                             Spacer()
                         }
                     }
                     .buttonStyle(SunbeamButtonStyle(primary: true))
                     .listRowBackground(Color.clear)
                     .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
+                } footer: {
+                    if !entitlement.canUse(.multiHost) && !model.hosts.isEmpty {
+                        Text("普通版支持绑定 1 台电脑，删除旧设备可更换，或升级 Premium 无限绑定。")
+                    }
                 }
             }
             .scrollContentBackground(.hidden)
@@ -371,230 +391,264 @@ struct SentHistorySheet: View {
     }
 }
 
-// MARK: - 设置 Sheet PhoneSettingsSheet（极简分层重构 + 二级子页 + 检查更新）
+// MARK: - 设置 Sheet PhoneSettingsSheet（精密工坊 · Bento 卡片风）
 struct PhoneSettingsSheet: View {
     @ObservedObject var model: SunbeamModel
     @ObservedObject var voice: VoiceEngine
     @ObservedObject var entitlement: EntitlementManager
     @ObservedObject var updater: UpdateChecker
     let onOpenPaywall: () -> Void
+    let onOpenRemoteGuide: () -> Void
     @Environment(\.dismiss) private var dismiss
 
     @State private var showUpdateSheet = false
 
-    private var networkSummary: String {
-        guard let route = model.activeRoute?.rawValue else { return "未连接" }
-        if let rtt = model.rttMs, model.phase == .connected {
-            return "\(route) · \(rtt)ms"
+    private var connectionDotColor: Color {
+        switch model.phase {
+        case .connected: return SunbeamTheme.online
+        case .connecting, .reconnecting: return .orange
+        case .disconnected, .failed: return SunbeamTheme.danger
         }
-        return route
     }
 
-    private func notifySummary(for profile: HostProfile) -> String {
+    private var networkHeadline: String {
+        if model.phase == .connected, let rtt = model.rttMs {
+            return "\(rtt) ms"
+        }
+        switch model.phase {
+        case .connected: return "已连接"
+        case .connecting: return "连接中"
+        case .reconnecting: return "重连中"
+        case .disconnected: return "未连接"
+        case .failed: return "失败"
+        }
+    }
+
+    private var networkSubline: String {
+        model.activeRoute?.rawValue ?? "点击诊断线路"
+    }
+
+    private func isNotifyConfigured(for profile: HostProfile) -> Bool {
         let hasBark = !(profile.barkUrl?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
         let hasNtfy = !(profile.ntfyUrl?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
-        return (hasBark || hasNtfy) ? "已配置" : "未配置"
+        return hasBark || hasNtfy
     }
 
     var body: some View {
         NavigationStack {
-            List {
-                // 顶部 Premium 质感头卡
-                Section {
-                    Button {
-                        UISelectionFeedbackGenerator().selectionChanged()
-                        onOpenPaywall()
-                    } label: {
-                        HStack(spacing: 13) {
-                            SunbeamBrandMark(size: 38)
+            ScrollView(.vertical, showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 18) {
+                    // 1. 顶部晴束光晕黑卡 / 已订阅陶瓷卡
+                    premiumHeaderCard
 
-                            VStack(alignment: .leading, spacing: 3) {
-                                HStack(spacing: 6) {
-                                    Text(entitlement.isPremium ? "Sunbeam Premium" : "升级 Sunbeam Premium")
-                                        .font(.system(size: 16, weight: .semibold, design: .rounded))
-                                        .foregroundStyle(entitlement.isPremium ? SunbeamTheme.ink : .white)
-                                    if entitlement.isPremium {
-                                        Image(systemName: "checkmark.seal.fill")
-                                            .font(.caption)
-                                            .foregroundStyle(SunbeamTheme.online)
+                    // 2. 双列 Bento 瓷砖：连接与推送
+                    if let profile = model.activeProfile {
+                        VStack(alignment: .leading, spacing: 8) {
+                            sectionHeader("连接与推送")
+                            HStack(spacing: 10) {
+                                NavigationLink {
+                                    HostNetworkDetailView(
+                                        model: model,
+                                        entitlement: entitlement,
+                                        profile: profile,
+                                        onOpenPaywall: onOpenPaywall,
+                                        onOpenRemoteGuide: onOpenRemoteGuide
+                                    )
+                                } label: {
+                                    bentoTile(
+                                        icon: "globe",
+                                        title: "主机网络",
+                                        headline: networkHeadline,
+                                        headlineMonospaced: model.phase == .connected && model.rttMs != nil,
+                                        subline: networkSubline,
+                                        dotColor: connectionDotColor,
+                                        showChevron: false
+                                    )
+                                }
+                                .buttonStyle(.plain)
+
+                                let configured = isNotifyConfigured(for: profile)
+                                NavigationLink {
+                                    NotifySettingsDetailView(model: model, profile: profile)
+                                } label: {
+                                    bentoTile(
+                                        icon: "bell",
+                                        title: "消息推送",
+                                        headline: configured ? "已启用" : "未配置",
+                                        headlineMonospaced: false,
+                                        subline: "Bark / ntfy",
+                                        dotColor: nil,
+                                        showChevron: true
+                                    )
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+
+                    // 3. 显示与操控（无行首灰方块 + 自研细轨滑块与切换条）
+                    VStack(alignment: .leading, spacing: 8) {
+                        sectionHeader(model.activeProfile != nil ? "显示与操控" : "隐私保护")
+
+                        VStack(spacing: 0) {
+                            if let profile = model.activeProfile {
+                                VStack(alignment: .leading, spacing: 10) {
+                                    HStack(spacing: 8) {
+                                        rowIcon("rectangle.on.rectangle")
+                                        Text("画面清晰度")
+                                            .font(.subheadline.weight(.medium))
+                                            .foregroundStyle(SunbeamTheme.ink)
+                                        Spacer()
+                                        Text(profile.quality.subtitle)
+                                            .font(.system(size: 11, design: .monospaced))
+                                            .foregroundStyle(SunbeamTheme.secondary)
+                                    }
+
+                                    SunbeamSegmentedControl(
+                                        options: VideoQuality.allCases.map { q in
+                                            (q, q.label, q == .ultra && !entitlement.canUse(.ultraQuality))
+                                        },
+                                        selection: Binding(
+                                            get: { profile.quality },
+                                            set: { q in
+                                                if q == .ultra && !entitlement.canUse(.ultraQuality) {
+                                                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                                    onOpenPaywall()
+                                                    return
+                                                }
+                                                var next = profile
+                                                next.quality = q
+                                                model.updateProfile(next)
+                                                model.startCapture(model.activeTarget, quality: q)
+                                            }
+                                        )
+                                    )
+                                }
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 13)
+
+                                rowDivider
+
+                                VStack(alignment: .leading, spacing: 10) {
+                                    HStack(spacing: 8) {
+                                        rowIcon("hand.draw")
+                                        Text("触摸板灵敏度")
+                                            .font(.subheadline.weight(.medium))
+                                            .foregroundStyle(SunbeamTheme.ink)
+                                        Spacer()
+                                        HStack(spacing: 6) {
+                                            stepButton("minus") {
+                                                let next = max(0.8, ((model.touchpadSensitivity - 0.1) * 10).rounded() / 10)
+                                                model.touchpadSensitivity = next
+                                            }
+                                            Text(String(format: "%.1f×", model.touchpadSensitivity))
+                                                .font(.system(size: 12.5, weight: .semibold, design: .monospaced))
+                                                .foregroundStyle(SunbeamTheme.ink)
+                                                .frame(minWidth: 36)
+                                            stepButton("plus") {
+                                                let next = min(3.5, ((model.touchpadSensitivity + 0.1) * 10).rounded() / 10)
+                                                model.touchpadSensitivity = next
+                                            }
+                                        }
+                                    }
+
+                                    SunbeamPrecisionSlider(
+                                        value: $model.touchpadSensitivity,
+                                        range: 0.8...3.5,
+                                        step: 0.1
+                                    )
+                                }
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 13)
+
+                                rowDivider
+
+                                Toggle(isOn: Binding(
+                                    get: { model.keepAwake },
+                                    set: { next in
+                                        if next && !entitlement.canUse(.keepAwake) {
+                                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                            onOpenPaywall()
+                                            return
+                                        }
+                                        model.setKeepAwake(next)
+                                    }
+                                )) {
+                                    HStack(spacing: 8) {
+                                        rowIcon("sun.max")
+                                        Text("防止电脑自动息屏")
+                                            .font(.subheadline.weight(.medium))
+                                            .foregroundStyle(SunbeamTheme.ink)
+                                        if !entitlement.canUse(.keepAwake) {
+                                            ProBadge()
+                                        }
                                     }
                                 }
-                                Text(
-                                    entitlement.isPremium
-                                        ? (entitlement.subscriptionStatusText ?? "已解锁全部进阶能力")
-                                        : "月付首 7 天免费试用 · 解锁 4 项进阶能力"
-                                )
-                                .font(.caption)
-                                .foregroundStyle(entitlement.isPremium ? SunbeamTheme.secondary : Color.white.opacity(0.72))
-                                .lineLimit(1)
+                                .tint(SunbeamTheme.online)
+                                .sensoryFeedback(.impact(flexibility: .soft, intensity: 0.8), trigger: model.keepAwake)
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 11)
+
+                                rowDivider
                             }
 
-                            Spacer(minLength: 4)
+                            Toggle(isOn: Binding(
+                                get: { entitlement.biometricLockEnabled },
+                                set: { next in
+                                    if next && !entitlement.canUse(.biometricLock) {
+                                        onOpenPaywall()
+                                        return
+                                    }
+                                    entitlement.setBiometricLock(next)
+                                }
+                            )) {
+                                HStack(spacing: 8) {
+                                    rowIcon("faceid")
+                                    Text("Face ID 应用锁")
+                                        .font(.subheadline.weight(.medium))
+                                        .foregroundStyle(SunbeamTheme.ink)
+                                    if !entitlement.canUse(.biometricLock) {
+                                        ProBadge()
+                                    }
+                                }
+                            }
+                            .tint(SunbeamTheme.online)
+                            .sensoryFeedback(.impact(flexibility: .soft, intensity: 0.8), trigger: entitlement.biometricLockEnabled)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 11)
+                        }
+                        .background(SunbeamTheme.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                .stroke(SunbeamTheme.hairline, lineWidth: 0.6)
+                        )
+                    }
 
-                            Image(systemName: "chevron.right")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(entitlement.isPremium ? SunbeamTheme.secondary.opacity(0.6) : Color.white.opacity(0.6))
+                    // 4. 语音听写（零双层套框，严格只显示「中文」与「English」）
+                    VStack(alignment: .leading, spacing: 8) {
+                        sectionHeader("语音听写")
+                        VStack(alignment: .leading, spacing: 10) {
+                            HStack(spacing: 8) {
+                                rowIcon("waveform")
+                                Text("听写语言")
+                                    .font(.subheadline.weight(.medium))
+                                    .foregroundStyle(SunbeamTheme.ink)
+                            }
+                            SunbeamSegmentedControl(
+                                options: [("zh_CN", "中文", false), ("en_US", "English", false)],
+                                selection: $voice.localeId
+                            )
                         }
                         .padding(.horizontal, 14)
                         .padding(.vertical, 13)
-                        .background(
-                            entitlement.isPremium ? SunbeamTheme.surface : SunbeamTheme.graphite,
-                            in: RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        )
+                        .background(SunbeamTheme.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                         .overlay(
                             RoundedRectangle(cornerRadius: 16, style: .continuous)
-                                .stroke(entitlement.isPremium ? SunbeamTheme.hairline : Color.white.opacity(0.08), lineWidth: 0.6)
+                                .stroke(SunbeamTheme.hairline, lineWidth: 0.6)
                         )
                     }
-                    .buttonStyle(.plain)
-                    .listRowBackground(Color.clear)
-                    .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 2, trailing: 0))
-                }
 
-                // 隐私保护
-                Section {
-                    Toggle(isOn: Binding(
-                        get: { entitlement.biometricLockEnabled },
-                        set: { next in
-                            if next && !entitlement.canUse(.biometricLock) {
-                                onOpenPaywall()
-                                return
-                            }
-                            entitlement.setBiometricLock(next)
-                        }
-                    )) {
-                        HStack(spacing: 7) {
-                            settingsIcon("faceid")
-                            Text("Face ID 应用锁")
-                                .foregroundStyle(SunbeamTheme.ink)
-                            if !entitlement.canUse(.biometricLock) {
-                                ProBadge()
-                            }
-                        }
-                    }
-                    .tint(SunbeamTheme.online)
-                    .sensoryFeedback(.impact(flexibility: .soft, intensity: 0.8), trigger: entitlement.biometricLockEnabled)
-                }
-                .listRowBackground(SunbeamTheme.surface)
-
-                // 显示与操控
-                if let profile = model.activeProfile {
-                    Section("显示与操控") {
-                        VStack(alignment: .leading, spacing: 8) {
-                            HStack(spacing: 7) {
-                                settingsIcon("display")
-                                Text("画面清晰度")
-                                    .foregroundStyle(SunbeamTheme.ink)
-                            }
-                            Picker("画面清晰度", selection: Binding(
-                                get: { profile.quality },
-                                set: { q in
-                                    var next = profile
-                                    next.quality = q
-                                    model.updateProfile(next)
-                                    model.startCapture(model.activeTarget, quality: q)
-                                }
-                            )) {
-                                ForEach(VideoQuality.allCases) { q in
-                                    Text(q.label).tag(q)
-                                }
-                            }
-                            .pickerStyle(.segmented)
-                            .sensoryFeedback(.selection, trigger: profile.quality)
-                        }
-                        .padding(.vertical, 2)
-
-                        Toggle(isOn: Binding(
-                            get: { model.keepAwake },
-                            set: { model.setKeepAwake($0) }
-                        )) {
-                            HStack(spacing: 7) {
-                                settingsIcon("sun.max")
-                                Text("防止电脑自动息屏")
-                                    .foregroundStyle(SunbeamTheme.ink)
-                            }
-                        }
-                        .tint(SunbeamTheme.online)
-                        .sensoryFeedback(.impact(flexibility: .soft, intensity: 0.8), trigger: model.keepAwake)
-
-                        VStack(alignment: .leading, spacing: 6) {
-                            HStack {
-                                HStack(spacing: 7) {
-                                    settingsIcon("hand.draw")
-                                    Text("触摸板灵敏度")
-                                        .foregroundStyle(SunbeamTheme.ink)
-                                }
-                                Spacer()
-                                Text(String(format: "%.1fx", model.touchpadSensitivity))
-                                    .font(.system(.caption, design: .monospaced))
-                                    .foregroundStyle(SunbeamTheme.secondary)
-                            }
-                            Slider(value: $model.touchpadSensitivity, in: 0.8...3.5, step: 0.1)
-                                .tint(SunbeamTheme.graphite)
-                        }
-                        .padding(.vertical, 2)
-                    }
-                    .listRowBackground(SunbeamTheme.surface)
-                }
-
-                // 语音听写
-                Section("语音听写") {
-                    Picker("听写语言", selection: $voice.localeId) {
-                        Text("中文").tag("zh_CN")
-                        Text("English").tag("en_US")
-                    }
-                    .pickerStyle(.segmented)
-                    .sensoryFeedback(.selection, trigger: voice.localeId)
-                    .padding(.vertical, 2)
-                }
-                .listRowBackground(SunbeamTheme.surface)
-
-                // 连接与推送（收进二级页，主列表保持清爽）
-                if let profile = model.activeProfile {
-                    Section("连接与推送") {
-                        NavigationLink {
-                            HostNetworkDetailView(model: model, profile: profile)
-                        } label: {
-                            HStack(spacing: 8) {
-                                settingsIcon("network")
-                                Text("主机网络与线路")
-                                    .foregroundStyle(SunbeamTheme.ink)
-                                Spacer()
-                                Text(networkSummary)
-                                    .font(.caption)
-                                    .foregroundStyle(SunbeamTheme.secondary)
-                            }
-                        }
-
-                        NavigationLink {
-                            NotifySettingsDetailView(model: model, profile: profile)
-                        } label: {
-                            HStack(spacing: 8) {
-                                settingsIcon("bell.badge")
-                                Text("免服务器推送")
-                                    .foregroundStyle(SunbeamTheme.ink)
-                                Spacer()
-                                Text(notifySummary(for: profile))
-                                    .font(.caption)
-                                    .foregroundStyle(SunbeamTheme.secondary)
-                            }
-                        }
-                    }
-                    .listRowBackground(SunbeamTheme.surface)
-                }
-
-                // 关于与更新
-                Section("关于与更新") {
-                    HStack(spacing: 8) {
-                        settingsIcon("info.circle")
-                        Text("当前版本")
-                            .foregroundStyle(SunbeamTheme.ink)
-                        Spacer()
-                        Text("v\(updater.currentVersion) (\(updater.currentBuild))")
-                            .font(.system(.caption, design: .monospaced))
-                            .foregroundStyle(SunbeamTheme.secondary)
-                    }
-
+                    // 5. 软件更新极简单行卡
                     Button {
                         UISelectionFeedbackGenerator().selectionChanged()
                         if updater.hasUpdate {
@@ -609,62 +663,51 @@ struct PhoneSettingsSheet: View {
                         }
                     } label: {
                         HStack(spacing: 8) {
-                            settingsIcon("arrow.triangle.2.circlepath")
+                            rowIcon("arrow.triangle.2.circlepath")
                             Text("检查更新")
+                                .font(.subheadline.weight(.medium))
                                 .foregroundStyle(SunbeamTheme.ink)
                             Spacer()
                             updateStatusTrailing
                         }
+                        .padding(.horizontal, 14)
+                        .frame(height: 50)
+                        .background(SunbeamTheme.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                .stroke(SunbeamTheme.hairline, lineWidth: 0.6)
+                        )
                     }
+                    .buttonStyle(.plain)
 
-                    #if SUNBEAM_PREVIEW_STORE
-                    Link(destination: UpdateChecker.githubActionsURL) {
-                        HStack(spacing: 8) {
-                            settingsIcon("hammer")
-                            Text("查看 GitHub 最新构建")
-                                .foregroundStyle(SunbeamTheme.ink)
-                            Spacer()
-                            Image(systemName: "arrow.up.right")
-                                .font(.caption2.weight(.semibold))
-                                .foregroundStyle(SunbeamTheme.secondary.opacity(0.65))
+                    // 6. 底部居中品牌落款与法律链接
+                    VStack(spacing: 8) {
+                        SunbeamBrandMark(size: 26)
+                        Text("Sunbeam · v\(updater.currentVersion) (\(updater.currentBuild))")
+                            .font(.system(size: 11.5, design: .monospaced))
+                            .foregroundStyle(SunbeamTheme.secondary.opacity(0.85))
+                        HStack(spacing: 12) {
+                            Link("使用条款", destination: SunbeamLegal.termsURL)
+                            Text("·").foregroundStyle(SunbeamTheme.secondary.opacity(0.5))
+                            Link("隐私政策", destination: SunbeamLegal.privacyURL)
                         }
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(SunbeamTheme.secondary)
                     }
-                    #endif
-
-                    Link(destination: SunbeamLegal.termsURL) {
-                        HStack(spacing: 8) {
-                            settingsIcon("doc.text")
-                            Text("使用条款")
-                                .foregroundStyle(SunbeamTheme.ink)
-                            Spacer()
-                            Image(systemName: "arrow.up.right")
-                                .font(.caption2.weight(.semibold))
-                                .foregroundStyle(SunbeamTheme.secondary.opacity(0.65))
-                        }
-                    }
-
-                    Link(destination: SunbeamLegal.privacyURL) {
-                        HStack(spacing: 8) {
-                            settingsIcon("hand.raised")
-                            Text("隐私政策")
-                                .foregroundStyle(SunbeamTheme.ink)
-                            Spacer()
-                            Image(systemName: "arrow.up.right")
-                                .font(.caption2.weight(.semibold))
-                                .foregroundStyle(SunbeamTheme.secondary.opacity(0.65))
-                        }
-                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 10)
+                    .padding(.bottom, 22)
                 }
-                .listRowBackground(SunbeamTheme.surface)
+                .padding(.horizontal, 16)
+                .padding(.top, 12)
             }
-            .scrollContentBackground(.hidden)
             .background(SunbeamTheme.canvas)
-            .scrollDismissesKeyboard(.interactively)
             .navigationTitle("设置")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("完成") { dismiss() }
+                        .font(.subheadline.weight(.semibold))
                         .foregroundStyle(SunbeamTheme.ink)
                 }
             }
@@ -679,27 +722,204 @@ struct PhoneSettingsSheet: View {
         }
     }
 
-    private func settingsIcon(_ symbol: String) -> some View {
+    @ViewBuilder
+    private var premiumHeaderCard: some View {
+        Button {
+            UISelectionFeedbackGenerator().selectionChanged()
+            onOpenPaywall()
+        } label: {
+            if entitlement.isPremium {
+                HStack(spacing: 12) {
+                    SunbeamBrandMark(size: 38)
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack(spacing: 6) {
+                            Circle()
+                                .fill(SunbeamTheme.online)
+                                .frame(width: 6, height: 6)
+                            Text("Sunbeam Premium")
+                                .font(.system(size: 15.5, weight: .semibold, design: .rounded))
+                                .foregroundStyle(SunbeamTheme.ink)
+                        }
+                        Text(entitlement.subscriptionStatusText ?? "已解锁全部进阶能力")
+                            .font(.caption)
+                            .foregroundStyle(SunbeamTheme.secondary)
+                            .lineLimit(1)
+                    }
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(SunbeamTheme.secondary.opacity(0.6))
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 15)
+                .background(SunbeamTheme.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                        .stroke(SunbeamTheme.hairline, lineWidth: 0.6)
+                )
+            } else {
+                ZStack(alignment: .topLeading) {
+                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                        .fill(SunbeamTheme.graphite)
+
+                    // 左上 30° 极淡斜向光束微晕（呼应 Sunbeam 品牌标）
+                    LinearGradient(
+                        colors: [Color.white.opacity(0.11), Color.white.opacity(0.03), .clear],
+                        startPoint: .topLeading,
+                        endPoint: UnitPoint(x: 0.72, y: 0.85)
+                    )
+                    .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+
+                    HStack(alignment: .center, spacing: 12) {
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text("SUNBEAM PREMIUM")
+                                .font(.system(size: 10, weight: .semibold, design: .rounded))
+                                .tracking(1.3)
+                                .foregroundStyle(Color.white.opacity(0.56))
+                            Text("解锁全部进阶能力")
+                                .font(.system(size: 17.5, weight: .semibold, design: .rounded))
+                                .foregroundStyle(.white)
+                            Text("月付首 7 天免费试用 · 解锁跨网、2K 原画等进阶能力")
+                                .font(.caption)
+                                .foregroundStyle(Color.white.opacity(0.68))
+                        }
+
+                        Spacer(minLength: 4)
+
+                        Text("查看方案")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(SunbeamTheme.ink)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 7)
+                            .background(Color.white, in: Capsule())
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 16)
+                }
+                .overlay(
+                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                        .stroke(Color.white.opacity(0.08), lineWidth: 0.5)
+                )
+                .shadow(color: .black.opacity(0.09), radius: 12, y: 4)
+            }
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func sectionHeader(_ title: String) -> some View {
+        Text(title)
+            .font(.system(size: 11.5, weight: .semibold))
+            .tracking(0.3)
+            .foregroundStyle(SunbeamTheme.secondary)
+            .padding(.leading, 4)
+    }
+
+    private func rowIcon(_ symbol: String) -> some View {
         Image(systemName: symbol)
-            .font(.system(size: 13.5, weight: .medium))
-            .foregroundStyle(SunbeamTheme.ink)
-            .frame(width: 26, height: 26)
-            .background(SunbeamTheme.subtleFill, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+            .font(.system(size: 14.5, weight: .regular))
+            .foregroundStyle(SunbeamTheme.ink.opacity(0.8))
+            .frame(width: 20)
+    }
+
+    private var rowDivider: some View {
+        Rectangle()
+            .fill(SunbeamTheme.hairline)
+            .frame(height: 0.5)
+            .padding(.leading, 42)
+    }
+
+    private func stepButton(_ symbol: String, action: @escaping () -> Void) -> some View {
+        Button {
+            UISelectionFeedbackGenerator().selectionChanged()
+            action()
+        } label: {
+            Image(systemName: symbol)
+                .font(.system(size: 10, weight: .bold))
+                .foregroundStyle(SunbeamTheme.ink)
+                .frame(width: 22, height: 22)
+                .background(SunbeamTheme.canvas, in: Circle())
+                .overlay(Circle().stroke(SunbeamTheme.hairline, lineWidth: 0.5))
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func bentoTile(
+        icon: String,
+        title: String,
+        headline: String,
+        headlineMonospaced: Bool,
+        subline: String,
+        dotColor: Color?,
+        showChevron: Bool
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                HStack(spacing: 5) {
+                    Image(systemName: icon)
+                        .font(.system(size: 12.5, weight: .medium))
+                        .foregroundStyle(SunbeamTheme.secondary)
+                    Text(title)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(SunbeamTheme.secondary)
+                }
+                Spacer()
+                if let dotColor {
+                    Circle()
+                        .fill(dotColor)
+                        .frame(width: 7, height: 7)
+                } else if showChevron {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(SunbeamTheme.secondary.opacity(0.55))
+                }
+            }
+
+            Spacer(minLength: 10)
+
+            Text(headline)
+                .font(
+                    headlineMonospaced
+                        ? .system(size: 20, weight: .semibold, design: .monospaced)
+                        : .system(size: 18, weight: .semibold, design: .rounded)
+                )
+                .foregroundStyle(SunbeamTheme.ink)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+
+            Text(subline)
+                .font(.system(size: 11))
+                .foregroundStyle(SunbeamTheme.secondary)
+                .padding(.top, 2)
+                .lineLimit(1)
+        }
+        .padding(13)
+        .frame(maxWidth: .infinity, minHeight: 96, alignment: .leading)
+        .background(SunbeamTheme.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .stroke(SunbeamTheme.hairline, lineWidth: 0.6)
+        )
+        .shadow(color: .black.opacity(0.025), radius: 6, y: 2)
     }
 
     @ViewBuilder
     private var updateStatusTrailing: some View {
         switch updater.state {
         case .idle:
-            Image(systemName: "chevron.right")
-                .font(.caption2.weight(.semibold))
-                .foregroundStyle(SunbeamTheme.secondary.opacity(0.55))
+            HStack(spacing: 5) {
+                Text("v\(updater.currentVersion)")
+                    .font(.system(.caption, design: .monospaced))
+                    .foregroundStyle(SunbeamTheme.secondary)
+                Image(systemName: "chevron.right")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(SunbeamTheme.secondary.opacity(0.55))
+            }
         case .checking:
             ProgressView()
                 .controlSize(.small)
         case .upToDate:
             Text("已是最新")
-                .font(.caption)
+                .font(.caption.weight(.medium))
                 .foregroundStyle(SunbeamTheme.online)
         case .available(let info):
             Text("新版本 v\(info.latestVersion)")
@@ -717,10 +937,120 @@ struct PhoneSettingsSheet: View {
     }
 }
 
+/// 自研极简切换轨（避免系统双层套框，哑光石墨黑选中滑块）
+private struct SunbeamSegmentedControl<Value: Hashable>: View {
+    let options: [(Value, String, Bool)]
+    @Binding var selection: Value
+
+    var body: some View {
+        HStack(spacing: 3) {
+            ForEach(Array(options.enumerated()), id: \.offset) { _, option in
+                let active = selection == option.0
+                let showProBadge = option.2
+                Button {
+                    guard !active else { return }
+                    UISelectionFeedbackGenerator().selectionChanged()
+                    withAnimation(.spring(duration: 0.24, bounce: 0.04)) {
+                        selection = option.0
+                    }
+                } label: {
+                    HStack(spacing: 3) {
+                        Text(option.1)
+                            .font(.system(size: 12.5, weight: active ? .semibold : .medium))
+                            .foregroundStyle(active ? .white : SunbeamTheme.ink.opacity(0.75))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.85)
+                        if showProBadge {
+                            Text("PRO")
+                                .font(.system(size: 7.5, weight: .bold, design: .rounded))
+                                .foregroundStyle(active ? SunbeamTheme.ink : .white)
+                                .padding(.horizontal, 4)
+                                .padding(.vertical, 1.5)
+                                .background(
+                                    active ? Color.white : SunbeamTheme.graphite,
+                                    in: RoundedRectangle(cornerRadius: 3.5, style: .continuous)
+                                )
+                        }
+                    }
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 30)
+                    .background(
+                        active ? SunbeamTheme.graphite : Color.clear,
+                        in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    )
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(3)
+        .background(SunbeamTheme.canvas, in: RoundedRectangle(cornerRadius: 10.5, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10.5, style: .continuous)
+                .stroke(SunbeamTheme.hairline, lineWidth: 0.5)
+        )
+    }
+}
+
+/// 自研极简精密细轨滑块（替代笨重系统大白球 Slider）
+private struct SunbeamPrecisionSlider: View {
+    @Binding var value: Double
+    let range: ClosedRange<Double>
+    let step: Double
+
+    private var ratio: CGFloat {
+        let span = max(0.0001, range.upperBound - range.lowerBound)
+        return CGFloat(min(1, max(0, (value - range.lowerBound) / span)))
+    }
+
+    var body: some View {
+        GeometryReader { geo in
+            let trackW = max(1, geo.size.width)
+            let thumbSize: CGFloat = 16
+            let usableW = max(1, trackW - thumbSize)
+            let thumbX = ratio * usableW
+
+            ZStack(alignment: .leading) {
+                Capsule()
+                    .fill(SunbeamTheme.subtleFill)
+                    .frame(height: 4)
+
+                Capsule()
+                    .fill(SunbeamTheme.graphite)
+                    .frame(width: max(4, thumbX + thumbSize * 0.5), height: 4)
+
+                Circle()
+                    .fill(SunbeamTheme.graphite)
+                    .frame(width: thumbSize, height: thumbSize)
+                    .overlay(Circle().stroke(Color.white, lineWidth: 2))
+                    .shadow(color: .black.opacity(0.14), radius: 3, y: 1)
+                    .offset(x: thumbX)
+            }
+            .frame(height: 24)
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { v in
+                        let norm = min(1, max(0, (v.location.x - thumbSize * 0.5) / usableW))
+                        let raw = range.lowerBound + Double(norm) * (range.upperBound - range.lowerBound)
+                        let stepped = ((raw / step).rounded() * step)
+                        let clamped = min(range.upperBound, max(range.lowerBound, stepped))
+                        if abs(clamped - value) >= step * 0.5 {
+                            value = clamped
+                        }
+                    }
+            )
+        }
+        .frame(height: 24)
+    }
+}
+
 // MARK: - 二级设置页：主机网络与线路
 private struct HostNetworkDetailView: View {
     @ObservedObject var model: SunbeamModel
+    @ObservedObject var entitlement: EntitlementManager
     let profile: HostProfile
+    let onOpenPaywall: () -> Void
+    let onOpenRemoteGuide: () -> Void
 
     @State private var tailscaleText = ""
     @State private var customHostText = ""
@@ -809,15 +1139,67 @@ private struct HostNetworkDetailView: View {
                 .listRowBackground(SunbeamTheme.surface)
             }
 
-            Section("远程直连地址") {
-                TextField("Tailscale IP（如 100.x.y.z，可选）", text: $tailscaleText)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                TextField("域名、IP:端口 或 https://...", text: $customHostText)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
+            if entitlement.canUse(.remoteWAN) {
+                Section("远程直连地址") {
+                    TextField("Tailscale IP（如 100.x.y.z，可选）", text: $tailscaleText)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                    TextField("域名、IP:端口 或 https://...", text: $customHostText)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                }
+                .listRowBackground(SunbeamTheme.surface)
+
+                Section {
+                    Button {
+                        UISelectionFeedbackGenerator().selectionChanged()
+                        onOpenRemoteGuide()
+                    } label: {
+                        HStack {
+                            Label("查看跨网连接配置教程", systemImage: "book.closed")
+                                .font(.subheadline.weight(.medium))
+                                .foregroundStyle(SunbeamTheme.ink)
+                            Spacer()
+                            Image(systemName: "chevron.right")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(SunbeamTheme.secondary.opacity(0.6))
+                        }
+                    }
+                }
+                .listRowBackground(SunbeamTheme.surface)
+            } else {
+                Section {
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(spacing: 6) {
+                            Image(systemName: "globe")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(SunbeamTheme.ink)
+                            Text("跨网远程直连")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(SunbeamTheme.ink)
+                            ProBadge()
+                        }
+                        Text("普通版支持同一局域网（Wi-Fi / 热点）永久免费直连。升级 Premium 可解锁 5G / 外网 Tailscale 与自定义域名直连，并附 4 步极简配置教程。")
+                            .font(.caption)
+                            .foregroundStyle(SunbeamTheme.secondary)
+                        Button {
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            onOpenPaywall()
+                        } label: {
+                            HStack {
+                                Spacer()
+                                Text("升级解锁跨网直连")
+                                    .font(.subheadline.weight(.semibold))
+                                Spacer()
+                            }
+                        }
+                        .buttonStyle(SunbeamButtonStyle(primary: true, compact: true))
+                        .padding(.top, 2)
+                    }
+                    .padding(.vertical, 4)
+                }
+                .listRowBackground(SunbeamTheme.surface)
             }
-            .listRowBackground(SunbeamTheme.surface)
 
             Section("证书指纹") {
                 Text(profile.fingerprint)
@@ -849,7 +1231,7 @@ private struct HostNetworkDetailView: View {
                 .listRowBackground(Color.clear)
                 .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 4, trailing: 0))
 
-                if !trimmedTailscaleIP.isEmpty {
+                if entitlement.canUse(.remoteWAN) && !trimmedTailscaleIP.isEmpty {
                     Button {
                         UIImpactFeedbackGenerator(style: .light).impactOccurred()
                         let next = buildUpdatedProfile()
@@ -1020,6 +1402,8 @@ private struct AppUpdateSheet: View {
 // MARK: - 扫码配对与手动/mDNS 指纹核对 PairScannerSheet
 struct PairScannerSheet: View {
     @ObservedObject var model: SunbeamModel
+    @ObservedObject var entitlement: EntitlementManager
+    let onRequirePremium: () -> Void
     @Environment(\.dismiss) private var dismiss
 
     @State private var manualMode = false
@@ -1167,6 +1551,12 @@ struct PairScannerSheet: View {
             errorMsg = "非有效的 Sunbeam 配对二维码"
             return
         }
+        let existingIds = model.hosts.map(\.hostId)
+        if !entitlement.canBindHost(hostId: payload.hostId, existingHostIds: existingIds) {
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            onRequirePremium()
+            return
+        }
         scannedOnce = true
         busy = true
         errorMsg = nil
@@ -1185,6 +1575,11 @@ struct PairScannerSheet: View {
 
     private func startProbe() {
         let addr = address.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !entitlement.canUse(.remoteWAN) && isTailscaleIP(addr) {
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            onRequirePremium()
+            return
+        }
         let p = Int(port) ?? 9420
         busy = true
         errorMsg = nil
@@ -1199,6 +1594,12 @@ struct PairScannerSheet: View {
     }
 
     private func claimManual(_ probe: HostProbeInfo) {
+        let existingIds = model.hosts.map(\.hostId)
+        if !entitlement.canBindHost(hostId: probe.hostId, existingHostIds: existingIds) {
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            onRequirePremium()
+            return
+        }
         let addr = address.trimmingCharacters(in: .whitespacesAndNewlines)
         let p = Int(port) ?? 9420
         busy = true
@@ -1529,6 +1930,8 @@ private struct PickedImageTransferable: Transferable {
 // MARK: - 选项 1：手机截图 / 图片上传到电脑对话框并发送（带预览 + 附带文字 + 自动回车开关）
 struct ImageUploadSheet: View {
     @ObservedObject var model: SunbeamModel
+    @ObservedObject var entitlement: EntitlementManager
+    let onRequirePremium: () -> Void
     @Environment(\.dismiss) private var dismiss
 
     @State private var pickedItem: PhotosPickerItem?
@@ -1541,6 +1944,35 @@ struct ImageUploadSheet: View {
     var body: some View {
         NavigationStack {
             List {
+                if !entitlement.canUse(.unlimitedImages) {
+                    Section {
+                        HStack(spacing: 10) {
+                            let remaining = entitlement.remainingFreeImageUploads
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("本月免费上传额度")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(SunbeamTheme.ink)
+                                Text("剩余 \(remaining) / \(EntitlementManager.freeMonthlyImageLimit) 张 · 每月 1 日自动重置")
+                                    .font(.caption2)
+                                    .foregroundStyle(remaining == 0 ? SunbeamTheme.danger : SunbeamTheme.secondary)
+                            }
+                            Spacer()
+                            Button("升级不限") {
+                                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                onRequirePremium()
+                            }
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(SunbeamTheme.graphite, in: Capsule())
+                            .buttonStyle(.plain)
+                        }
+                        .padding(.vertical, 2)
+                    }
+                    .listRowBackground(SunbeamTheme.surface)
+                }
+
                 if let hint = hintMessage {
                     Text(hint)
                         .font(.footnote)
@@ -1696,9 +2128,15 @@ struct ImageUploadSheet: View {
     }
 
     private func uploadNow() {
+        guard entitlement.canUploadImage() else {
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            onRequirePremium()
+            return
+        }
         guard let img = selectedImage else { return }
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         let trimmedCaption = caption.trimmingCharacters(in: .whitespacesAndNewlines)
+        entitlement.recordImageUpload()
         model.sendImagePaste(
             img,
             caption: trimmedCaption.isEmpty ? nil : trimmedCaption,

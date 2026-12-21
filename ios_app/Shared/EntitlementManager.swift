@@ -2,41 +2,66 @@ import Foundation
 import LocalAuthentication
 import StoreKit
 
-/// Sunbeam Premium 专属增量功能（基础远程控制永久免费）
+/// Sunbeam Premium 专属增量功能（基础局域网控制永久免费）
 enum PremiumFeature: String, CaseIterable, Identifiable {
+    case remoteWAN
+    case ultraQuality
+    case keepAwake
+    case unlimitedImages
+    case multiHost
     case privacyCurtain
     case clipboardSync
     case macroBoard
     case biometricLock
 
     var id: String { rawValue }
+}
 
-    var title: String {
-        switch self {
-        case .privacyCurtain: return "真·隐私幕布 & 远程锁屏"
-        case .clipboardSync: return "双向剪贴板同步"
-        case .macroBoard: return "AI 编程快捷宏 & 指令板"
-        case .biometricLock: return "Face ID 隐私应用锁"
-        }
-    }
+/// 订阅页整合展示条目（6 条高密度核心权益覆盖全部 9 项高级能力）
+struct PremiumBenefitItem: Identifiable {
+    let id: String
+    let icon: String
+    let title: String
+    let subtitle: String
 
-    var subtitle: String {
-        switch self {
-        case .privacyCurtain: return "电脑屏幕盖上防窥黑幕，手机照常清晰操控，并支持一键远程锁屏"
-        case .clipboardSync: return "一键在手机与 Windows 电脑之间双向拉取或推送文本剪贴板"
-        case .macroBoard: return "一键发送常用 AI Prompt 模板与 Ctrl+Shift+P 等组合键宏"
-        case .biometricLock: return "切回 Sunbeam 时自动通过 Face ID / 系统密码保护远程画面"
-        }
-    }
-
-    var icon: String {
-        switch self {
-        case .privacyCurtain: return "eye.slash.fill"
-        case .clipboardSync: return "doc.on.clipboard.fill"
-        case .macroBoard: return "bolt.fill"
-        case .biometricLock: return "faceid"
-        }
-    }
+    static let all: [PremiumBenefitItem] = [
+        PremiumBenefitItem(
+            id: "remote-wan",
+            icon: "globe",
+            title: "跨网远程直连（Tailscale / 公网）",
+            subtitle: "出门 5G 随时随地加密直连家中电脑，购买即附 4 步极简配置教程"
+        ),
+        PremiumBenefitItem(
+            id: "ultra-awake",
+            icon: "sparkles.tv",
+            title: "2K 原画画质 & 防自动息屏",
+            subtitle: "解锁 2560px · 30fps 原画清晰度，远程值守保持电脑常亮不休眠"
+        ),
+        PremiumBenefitItem(
+            id: "multi-images",
+            icon: "rectangle.stack.badge.plus",
+            title: "多台电脑管理 & 无限传图",
+            subtitle: "突破 1 台电脑与每月 20 张截图限制，自由切换多台主机并无限上传"
+        ),
+        PremiumBenefitItem(
+            id: "curtain-lock",
+            icon: "eye.slash.fill",
+            title: "真·隐私幕布 & 远程锁屏",
+            subtitle: "电脑屏幕盖上防窥黑幕，手机照常清晰操控，并支持一键远程锁屏"
+        ),
+        PremiumBenefitItem(
+            id: "clipboard",
+            icon: "doc.on.clipboard.fill",
+            title: "双向剪贴板同步",
+            subtitle: "一键在手机与 Windows 电脑之间双向拉取或推送文本剪贴板"
+        ),
+        PremiumBenefitItem(
+            id: "macro-faceid",
+            icon: "bolt.fill",
+            title: "AI 快捷宏 & Face ID 应用锁",
+            subtitle: "一键发送常用 Prompt 与组合键宏，切回应用自动验证 Face ID 保护"
+        ),
+    ]
 }
 
 /// StoreKit 2 自动续费订阅档位定义
@@ -193,10 +218,14 @@ final class EntitlementManager: ObservableObject {
     @Published var biometricLockEnabled: Bool = false
     @Published var isAppLocked: Bool = false
     @Published var macros: [MacroItem] = []
+    @Published private(set) var monthlyImageUploadCount: Int = 0
+
+    static let freeMonthlyImageLimit = 20
 
     private let legacyLicenseLabelKey = "sunbeam.v2.entitlement.label"
     private let biometricKey = "sunbeam.v2.biometric_lock"
     private let macrosKey = "sunbeam.v2.macros"
+    private let imageQuotaKey = "sunbeam.v2.image_quota"
     #if SUNBEAM_PREVIEW_STORE
     private let previewProductIDKey = "sunbeam.preview.active_product_id"
     #endif
@@ -207,6 +236,13 @@ final class EntitlementManager: ObservableObject {
         let formatter = DateFormatter()
         formatter.dateFormat = "yyyy-MM-dd"
         formatter.locale = Locale(identifier: "zh_CN")
+        return formatter
+    }()
+
+    private static let monthFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyy-MM"
+        formatter.locale = Locale(identifier: "en_US_POSIX")
         return formatter
     }()
 
@@ -241,6 +277,58 @@ final class EntitlementManager: ObservableObject {
         } else {
             macros = MacroItem.defaults
         }
+
+        loadMonthlyImageQuota()
+    }
+
+    private func currentMonthKey() -> String {
+        Self.monthFormatter.string(from: Date())
+    }
+
+    private func loadMonthlyImageQuota() {
+        let currentMonth = currentMonthKey()
+        if let raw = SunbeamKeychain.read(imageQuotaKey),
+           let str = String(data: raw, encoding: .utf8) {
+            let parts = str.split(separator: ":")
+            if parts.count == 2, String(parts[0]) == currentMonth, let count = Int(parts[1]) {
+                monthlyImageUploadCount = max(0, count)
+                return
+            }
+        }
+        monthlyImageUploadCount = 0
+    }
+
+    var remainingFreeImageUploads: Int {
+        loadMonthlyImageQuotaIfNeeded()
+        return max(0, Self.freeMonthlyImageLimit - monthlyImageUploadCount)
+    }
+
+    private func loadMonthlyImageQuotaIfNeeded() {
+        let currentMonth = currentMonthKey()
+        if let raw = SunbeamKeychain.read(imageQuotaKey),
+           let str = String(data: raw, encoding: .utf8),
+           let first = str.split(separator: ":").first,
+           String(first) != currentMonth {
+            monthlyImageUploadCount = 0
+        }
+    }
+
+    func canUploadImage() -> Bool {
+        isPremium || remainingFreeImageUploads > 0
+    }
+
+    func recordImageUpload() {
+        guard !isPremium else { return }
+        loadMonthlyImageQuota()
+        monthlyImageUploadCount += 1
+        let payload = "\(currentMonthKey()):\(monthlyImageUploadCount)"
+        if let data = payload.data(using: .utf8) {
+            SunbeamKeychain.write(imageQuotaKey, data: data)
+        }
+    }
+
+    func canBindHost(hostId: String, existingHostIds: [String]) -> Bool {
+        isPremium || existingHostIds.isEmpty || existingHostIds.contains(hostId)
     }
 
     private func initializeStore() async {

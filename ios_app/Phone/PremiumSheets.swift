@@ -17,6 +17,8 @@ struct ProBadge: View {
 // MARK: - Sunbeam Premium 订阅弹窗（StoreKit 2）
 struct SubscriptionSheet: View {
     @ObservedObject var entitlement: EntitlementManager
+    var onPurchaseSuccess: (() -> Void)? = nil
+    var onOpenRemoteGuide: (() -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
 
     @State private var selectedOfferID: String = SunbeamSubscriptionPlan.yearly.rawValue
@@ -55,7 +57,7 @@ struct SubscriptionSheet: View {
                                 Text(
                                     entitlement.isPremium
                                         ? (entitlement.subscriptionStatusText ?? "有效订阅中")
-                                        : "基础远程控制永久免费，订阅解锁 4 项进阶能力"
+                                        : "基础局域网免费，订阅解锁跨网、原画等进阶能力"
                                 )
                                 .font(.caption)
                                 .foregroundStyle(SunbeamTheme.secondary)
@@ -66,9 +68,9 @@ struct SubscriptionSheet: View {
                 }
                 .listRowBackground(SunbeamTheme.surface)
 
-                // 专属进阶功能清单
+                // 专属进阶功能清单（6 条整合展示项覆盖全部 9 项高级能力）
                 Section("专属进阶能力") {
-                    ForEach(PremiumFeature.allCases) { feature in
+                    ForEach(PremiumBenefitItem.all) { feature in
                         HStack(alignment: .top, spacing: 12) {
                             Image(systemName: feature.icon)
                                 .font(.system(size: 14, weight: .semibold))
@@ -132,6 +134,23 @@ struct SubscriptionSheet: View {
                         #else
                         manageSubscriptionButton
                         #endif
+
+                        if let onOpenRemoteGuide {
+                            Button {
+                                UISelectionFeedbackGenerator().selectionChanged()
+                                onOpenRemoteGuide()
+                            } label: {
+                                HStack {
+                                    Spacer()
+                                    Label("查看跨网连接配置教程", systemImage: "book.closed")
+                                        .font(.subheadline.weight(.medium))
+                                    Spacer()
+                                }
+                            }
+                            .buttonStyle(SunbeamButtonStyle(primary: false, compact: true))
+                            .listRowBackground(Color.clear)
+                            .listRowInsets(EdgeInsets(top: 2, leading: 0, bottom: 4, trailing: 0))
+                        }
 
                         Button {
                             Task { await entitlement.restorePurchases() }
@@ -249,7 +268,11 @@ struct SubscriptionSheet: View {
                             Task {
                                 let success = await entitlement.purchaseOffer(offer)
                                 if success {
-                                    dismiss()
+                                    if let onPurchaseSuccess {
+                                        onPurchaseSuccess()
+                                    } else {
+                                        dismiss()
+                                    }
                                 }
                             }
                         } label: {
@@ -334,7 +357,11 @@ struct SubscriptionSheet: View {
                     entitlement: entitlement,
                     onUnlocked: {
                         selectedOtherChannel = nil
-                        dismiss()
+                        if let onPurchaseSuccess {
+                            onPurchaseSuccess()
+                        } else {
+                            dismiss()
+                        }
                     }
                 )
                 .presentationDetents([.fraction(0.46), .medium])
@@ -558,6 +585,202 @@ private struct OtherPaymentChannelSheet: View {
     }
 }
 #endif
+
+// MARK: - 购买后自动弹出：跨网连接 4 步极简使用教程
+struct RemoteSetupGuideSheet: View {
+    let hasPairedHost: Bool
+    let onOpenNetworkSettings: () -> Void
+    let onOpenPair: () -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var copiedFirewallCmd = false
+
+    private static let firewallCommand =
+        "New-NetFirewallRule -DisplayName \"Sunbeam Host 9420\" -Direction Inbound -Protocol TCP -LocalPort 9420 -Action Allow -Profile Private,Public"
+
+    var body: some View {
+        NavigationStack {
+            ScrollView(.vertical, showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 14) {
+                    // 顶部欢迎卡片
+                    HStack(spacing: 12) {
+                        SunbeamBrandMark(size: 40)
+                        VStack(alignment: .leading, spacing: 3) {
+                            HStack(spacing: 6) {
+                                Image(systemName: "checkmark.seal.fill")
+                                    .font(.subheadline)
+                                    .foregroundStyle(SunbeamTheme.online)
+                                Text("已开通 Sunbeam Premium")
+                                    .font(.system(size: 16, weight: .semibold, design: .rounded))
+                                    .foregroundStyle(SunbeamTheme.ink)
+                            }
+                            Text("按以下 4 步完成配置，出门 5G 也能加密直连家中电脑。")
+                                .font(.caption)
+                                .foregroundStyle(SunbeamTheme.secondary)
+                        }
+                    }
+                    .padding(14)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(SunbeamTheme.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .stroke(SunbeamTheme.hairline, lineWidth: 0.6)
+                    )
+
+                    guideStepCard(
+                        number: "01",
+                        title: "两端登录同一 Tailscale 账号",
+                        detail: "在 Windows 电脑与 iPhone 上分别安装并登录同一个 Tailscale 账号，确保两端开关都处于开启状态（设备列表均显示绿点）。注意 iOS 同一时间只能开启一个 VPN，测试时请避免被其他代理顶掉。"
+                    )
+
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack(alignment: .top, spacing: 12) {
+                            stepBadge("02")
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("放行电脑防火墙 9420 端口")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(SunbeamTheme.ink)
+                                Text("以管理员身份打开 PowerShell，粘贴运行下方命令，确保 Private（专用）与 Public（公用）均放行 TCP 9420 入站。")
+                                    .font(.caption)
+                                    .foregroundStyle(SunbeamTheme.secondary)
+                            }
+                        }
+
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text(Self.firewallCommand)
+                                .font(.system(size: 11, design: .monospaced))
+                                .foregroundStyle(SunbeamTheme.ink)
+                                .textSelection(.enabled)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+
+                            Button {
+                                UIPasteboard.general.string = Self.firewallCommand
+                                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                copiedFirewallCmd = true
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
+                                    copiedFirewallCmd = false
+                                }
+                            } label: {
+                                HStack(spacing: 5) {
+                                    Image(systemName: copiedFirewallCmd ? "checkmark" : "doc.on.doc")
+                                        .font(.system(size: 11, weight: .semibold))
+                                    Text(copiedFirewallCmd ? "已复制命令" : "一键复制放行命令")
+                                        .font(.system(size: 11.5, weight: .semibold))
+                                }
+                                .foregroundStyle(copiedFirewallCmd ? SunbeamTheme.online : SunbeamTheme.ink)
+                                .padding(.horizontal, 10)
+                                .frame(height: 28)
+                                .background(SunbeamTheme.surface, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                        .stroke(copiedFirewallCmd ? SunbeamTheme.online.opacity(0.45) : SunbeamTheme.hairline, lineWidth: 0.6)
+                                )
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        .padding(11)
+                        .background(SunbeamTheme.canvas, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                .stroke(SunbeamTheme.hairline, lineWidth: 0.5)
+                        )
+                    }
+                    .padding(14)
+                    .background(SunbeamTheme.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .stroke(SunbeamTheme.hairline, lineWidth: 0.6)
+                    )
+
+                    guideStepCard(
+                        number: "03",
+                        title: "更新证书并填写 Tailscale IP",
+                        detail: "启动新版 sunbeam-host.exe，它会自动生成包含 100.x.y.z 地址的合规 TLS 证书。重新扫码一次即可自动同步证书指纹与 Tailscale IP（也可在「设置 → 主机网络」中手动填写）。"
+                    )
+
+                    guideStepCard(
+                        number: "04",
+                        title: "切至 5G 流量验证跨网直连",
+                        detail: "关闭手机 Wi-Fi 保持 Tailscale 开启，前往「设置 → 主机网络」点击「保存地址并重新测速」或「强制通过 Tailscale 直连」。顶部状态栏显示 Tailscale 与毫秒延迟即配置完成。"
+                    )
+
+                    VStack(spacing: 10) {
+                        Button {
+                            UISelectionFeedbackGenerator().selectionChanged()
+                            if hasPairedHost {
+                                onOpenNetworkSettings()
+                            } else {
+                                onOpenPair()
+                            }
+                        } label: {
+                            HStack {
+                                Spacer()
+                                Text(hasPairedHost ? "前往配置主机网络" : "立即扫码配对")
+                                    .font(.headline)
+                                Spacer()
+                            }
+                        }
+                        .buttonStyle(SunbeamButtonStyle(primary: true))
+
+                        Button {
+                            dismiss()
+                        } label: {
+                            Text("稍后再看")
+                                .font(.footnote.weight(.medium))
+                                .foregroundStyle(SunbeamTheme.secondary)
+                                .padding(.vertical, 6)
+                        }
+                    }
+                    .padding(.top, 6)
+                    .padding(.bottom, 16)
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 12)
+            }
+            .background(SunbeamTheme.canvas)
+            .navigationTitle("跨网使用教程")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("完成") { dismiss() }
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(SunbeamTheme.ink)
+                }
+            }
+        }
+        .preferredColorScheme(.light)
+    }
+
+    private func guideStepCard(number: String, title: String, detail: String) -> some View {
+        HStack(alignment: .top, spacing: 12) {
+            stepBadge(number)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(SunbeamTheme.ink)
+                Text(detail)
+                    .font(.caption)
+                    .foregroundStyle(SunbeamTheme.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(SunbeamTheme.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .stroke(SunbeamTheme.hairline, lineWidth: 0.6)
+        )
+    }
+
+    private func stepBadge(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 11, weight: .bold, design: .monospaced))
+            .foregroundStyle(.white)
+            .frame(width: 28, height: 28)
+            .background(SunbeamTheme.graphite, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+    }
+}
 
 // MARK: - AI 编程快捷宏 & 指令板 MacroBoardSheet
 struct MacroBoardSheet: View {

@@ -148,6 +148,7 @@ final class SunbeamModel: ObservableObject {
     @Published var routeDiagnostics: [RouteDiagnostic] = []
     @Published var isDiagnosingRoutes: Bool = false
     @Published var lastConnectionError: String?
+    @Published var allowRemoteWAN: Bool = false
     @Published var keepAwake: Bool = true
     @Published var paused: Bool = false
     @Published var curtainEnabled: Bool = false
@@ -385,12 +386,52 @@ final class SunbeamModel: ObservableObject {
         )
     }
 
+    /// 与 EntitlementManager.isPremium 实时同步，负责跨网/原画/防息屏的传输层硬门禁与优雅降级
+    func syncPremiumAccess(_ isPremium: Bool) {
+        let wasAllowed = allowRemoteWAN
+        allowRemoteWAN = isPremium
+        guard !isPremium else { return }
+
+        if var profile = activeProfile {
+            if profile.quality == .ultra {
+                profile.quality = .sharp
+                updateProfile(profile)
+                if phase == .connected {
+                    startCapture(activeTarget, quality: .sharp)
+                }
+            }
+            if keepAwake || profile.keepAwake {
+                setKeepAwake(false)
+            }
+            if let route = activeRoute, route != .lan, phase == .connected || phase == .connecting || phase == .reconnecting {
+                if wasAllowed || activeEndpoint?.kind != .lan {
+                    disconnect(manual: true)
+                    showNotice("跨网远程直连为 Premium 专属，已尝试切换回局域网", duration: 3.5)
+                    Task { await connectHost(profile) }
+                }
+            }
+        } else if keepAwake {
+            keepAwake = false
+        }
+    }
+
+    private func effectiveCandidates(for profile: HostProfile) -> [HostEndpoint] {
+        allowRemoteWAN ? profile.candidates : profile.candidates.filter { $0.kind == .lan }
+    }
+
     func pairFromPayload(_ payload: PairingPayload) async throws {
         guard !payload.ips.isEmpty else {
             throw NSError(domain: "Sunbeam", code: -1, userInfo: [NSLocalizedDescriptionKey: "二维码中未包含主机地址"])
         }
+        if !allowRemoteWAN && !hosts.isEmpty && !hosts.contains(where: { $0.hostId == payload.hostId }) {
+            throw NSError(domain: "Sunbeam", code: -2, userInfo: [NSLocalizedDescriptionKey: "普通版仅支持绑定 1 台电脑，请升级 Premium 或先删除旧设备"])
+        }
+        let targetCandidates = allowRemoteWAN ? payload.ips : payload.ips.filter { !isTailscaleIP($0) }
+        guard !targetCandidates.isEmpty else {
+            throw NSError(domain: "Sunbeam", code: -3, userInfo: [NSLocalizedDescriptionKey: "跨网远程配对需升级 Sunbeam Premium"])
+        }
         let reachable: String? = await withTaskGroup(of: String?.self) { group in
-            for ip in payload.ips {
+            for ip in targetCandidates {
                 group.addTask {
                     let rtt = await self.measureRtt(address: ip, port: payload.port, fingerprint: payload.fingerprint)
                     return rtt != nil ? ip : nil
@@ -404,7 +445,7 @@ final class SunbeamModel: ObservableObject {
             }
             return nil
         }
-        let targetIp = reachable ?? payload.ips.first(where: { isTailscaleIP($0) }) ?? payload.ips[0]
+        let targetIp = reachable ?? targetCandidates.first(where: { isTailscaleIP($0) }) ?? targetCandidates[0]
         let profile = try await claimPairing(
             address: targetIp,
             port: payload.port,
@@ -544,7 +585,7 @@ final class SunbeamModel: ObservableObject {
     }
 
     private func pickBestEndpoint(for profile: HostProfile) async -> (HostEndpoint, Int)? {
-        let candidates = profile.candidates
+        let candidates = effectiveCandidates(for: profile)
         guard !candidates.isEmpty else { return nil }
         return await withTaskGroup(of: (HostEndpoint, Int?).self) { group in
             for ep in candidates {
@@ -563,9 +604,10 @@ final class SunbeamModel: ObservableObject {
         }
     }
 
-    /// 所有探测暂时超时时的智能兜底：优先尝试跨网线路（Tailscale / 自定义直连）并按重试次数轮询
-    private func fallbackEndpoint(for profile: HostProfile, attempt: Int) -> HostEndpoint {
-        let candidates = profile.candidates
+    /// 所有探测暂时超时时的智能兜底：仅在允许跨网时优先尝试跨网线路并轮询
+    private func fallbackEndpoint(for profile: HostProfile, attempt: Int) -> HostEndpoint? {
+        let candidates = effectiveCandidates(for: profile)
+        guard !candidates.isEmpty else { return nil }
         let wanFirst = candidates.filter { $0.kind != .lan } + candidates.filter { $0.kind == .lan }
         let ordered = wanFirst.isEmpty ? candidates : wanFirst
         let index = abs(attempt) % ordered.count
@@ -577,19 +619,28 @@ final class SunbeamModel: ObservableObject {
         disconnect(manual: true)
         manualDisconnect = false
         activeProfile = profile
-        keepAwake = profile.keepAwake
+        keepAwake = allowRemoteWAN ? profile.keepAwake : false
         saveHosts()
         phase = .connecting
         reconnectAttempt = 0
 
-        let candidates = profile.candidates
+        let candidates = effectiveCandidates(for: profile)
         guard !candidates.isEmpty else {
-            phase = .failed("没有可用的主机地址")
+            let msg = !allowRemoteWAN && !profile.candidates.isEmpty
+                ? "跨网远程直连需升级 Sunbeam Premium"
+                : "没有可用的主机地址"
+            lastConnectionError = msg
+            phase = .failed(msg)
             return
         }
 
         let best = await pickBestEndpoint(for: profile)
-        let chosen = best?.0 ?? fallbackEndpoint(for: profile, attempt: 0)
+        guard let chosen = best?.0 ?? fallbackEndpoint(for: profile, attempt: 0) else {
+            let msg = !allowRemoteWAN ? "跨网远程直连需升级 Sunbeam Premium" : "没有可用的主机地址"
+            lastConnectionError = msg
+            phase = .failed(msg)
+            return
+        }
         activeRoute = chosen.kind
         activeEndpoint = chosen
         rttMs = best?.1
@@ -601,14 +652,14 @@ final class SunbeamModel: ObservableObject {
         disconnect(manual: true)
         manualDisconnect = false
         activeProfile = profile
-        keepAwake = profile.keepAwake
+        keepAwake = allowRemoteWAN ? profile.keepAwake : false
         saveHosts()
         phase = .connecting
         reconnectAttempt = 0
         lastConnectionError = nil
 
-        let candidates = profile.candidates
-        guard !candidates.isEmpty else {
+        let allCandidates = profile.candidates
+        guard !allCandidates.isEmpty else {
             routeDiagnostics = []
             phase = .failed("没有可用的主机地址")
             return
@@ -617,7 +668,11 @@ final class SunbeamModel: ObservableObject {
         isDiagnosingRoutes = true
         var results: [RouteDiagnostic] = []
         await withTaskGroup(of: RouteDiagnostic.self) { group in
-            for ep in candidates {
+            for ep in allCandidates {
+                if ep.kind != .lan && !allowRemoteWAN {
+                    results.append(RouteDiagnostic(endpoint: ep, rttMs: nil, errorMessage: "需升级 Premium"))
+                    continue
+                }
                 group.addTask {
                     await self.probeEndpoint(ep, fingerprint: profile.fingerprint)
                 }
@@ -642,22 +697,32 @@ final class SunbeamModel: ObservableObject {
             activeEndpoint = best.endpoint
             rttMs = best.rttMs
             openWebSocket(profile: profile, endpoint: best.endpoint)
-        } else {
-            let chosen = fallbackEndpoint(for: profile, attempt: 0)
+        } else if let chosen = fallbackEndpoint(for: profile, attempt: 0) {
             lastConnectionError = results.first?.errorMessage ?? "所有线路探测超时"
             activeRoute = chosen.kind
             activeEndpoint = chosen
             rttMs = nil
             openWebSocket(profile: profile, endpoint: chosen)
+        } else {
+            let msg = "跨网远程直连需升级 Sunbeam Premium"
+            lastConnectionError = msg
+            phase = .failed(msg)
         }
     }
 
     /// 跳过 LAN，强制通过指定线路（如 Tailscale）测速并建立连接
     func connectDirectly(_ profile: HostProfile, endpoint: HostEndpoint) async {
+        if endpoint.kind != .lan && !allowRemoteWAN {
+            let msg = "跨网远程直连需升级 Sunbeam Premium"
+            lastConnectionError = msg
+            routeDiagnostics = [RouteDiagnostic(endpoint: endpoint, rttMs: nil, errorMessage: "需升级 Premium")]
+            showNotice(msg, duration: 3.0)
+            return
+        }
         disconnect(manual: true)
         manualDisconnect = false
         activeProfile = profile
-        keepAwake = profile.keepAwake
+        keepAwake = allowRemoteWAN ? profile.keepAwake : false
         saveHosts()
         phase = .connecting
         reconnectAttempt = 0
@@ -910,7 +975,12 @@ final class SunbeamModel: ObservableObject {
             guard let self, !Task.isCancelled, !self.manualDisconnect else { return }
             let latestProfile = self.activeProfile ?? profile
             let best = await self.pickBestEndpoint(for: latestProfile)
-            let chosen = best?.0 ?? (latestProfile.candidates.isEmpty ? endpoint : self.fallbackEndpoint(for: latestProfile, attempt: self.reconnectAttempt))
+            guard let chosen = best?.0 ?? self.fallbackEndpoint(for: latestProfile, attempt: self.reconnectAttempt) else {
+                let msg = !self.allowRemoteWAN ? "跨网远程直连需升级 Sunbeam Premium" : "没有可用的主机地址"
+                self.lastConnectionError = msg
+                self.phase = .failed(msg)
+                return
+            }
             if let rtt = best?.1 {
                 self.rttMs = rtt
             }

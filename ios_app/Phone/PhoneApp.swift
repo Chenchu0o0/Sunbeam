@@ -26,6 +26,7 @@ private enum ActiveSheet: String, Identifiable {
     case imageUpload
     case macroBoard
     case subscription
+    case remoteGuide
 
     var id: String { rawValue }
 }
@@ -86,10 +87,18 @@ struct RemoteDesktopView: View {
                 .presentationDetents([.medium, .fraction(0.92)])
                 .presentationDragIndicator(.visible)
             case .deviceShelf:
-                DeviceShelfSheet(model: model, onOpenPair: {
-                    pendingSheetAfterDismiss = .pair
-                    activeSheet = nil
-                })
+                DeviceShelfSheet(
+                    model: model,
+                    entitlement: entitlement,
+                    onOpenPair: {
+                        pendingSheetAfterDismiss = .pair
+                        activeSheet = nil
+                    },
+                    onRequirePremium: {
+                        pendingSheetAfterDismiss = .subscription
+                        activeSheet = nil
+                    }
+                )
                 .presentationDetents([.medium, .fraction(0.92)])
                 .presentationDragIndicator(.visible)
             case .history:
@@ -97,15 +106,32 @@ struct RemoteDesktopView: View {
                     .presentationDetents([.medium, .fraction(0.92)])
                     .presentationDragIndicator(.visible)
             case .settings:
-                PhoneSettingsSheet(model: model, voice: voice, entitlement: entitlement, updater: updater, onOpenPaywall: {
-                    pendingSheetAfterDismiss = .subscription
-                    activeSheet = nil
-                })
+                PhoneSettingsSheet(
+                    model: model,
+                    voice: voice,
+                    entitlement: entitlement,
+                    updater: updater,
+                    onOpenPaywall: {
+                        pendingSheetAfterDismiss = .subscription
+                        activeSheet = nil
+                    },
+                    onOpenRemoteGuide: {
+                        pendingSheetAfterDismiss = .remoteGuide
+                        activeSheet = nil
+                    }
+                )
                 .presentationDetents([.fraction(0.93)])
                 .presentationDragIndicator(.visible)
             case .pair:
-                PairScannerSheet(model: model)
-                    .presentationDetents([.large])
+                PairScannerSheet(
+                    model: model,
+                    entitlement: entitlement,
+                    onRequirePremium: {
+                        pendingSheetAfterDismiss = .subscription
+                        activeSheet = nil
+                    }
+                )
+                .presentationDetents([.large])
             case .draftEditor:
                 PromptEditorSheet(model: model)
                     .presentationDetents([.medium, .large])
@@ -115,21 +141,56 @@ struct RemoteDesktopView: View {
                     .presentationDetents([.fraction(0.88), .large])
                     .presentationDragIndicator(.visible)
             case .imageUpload:
-                ImageUploadSheet(model: model)
-                    .presentationDetents([.medium, .large])
-                    .presentationDragIndicator(.visible)
+                ImageUploadSheet(
+                    model: model,
+                    entitlement: entitlement,
+                    onRequirePremium: {
+                        pendingSheetAfterDismiss = .subscription
+                        activeSheet = nil
+                    }
+                )
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
             case .macroBoard:
                 MacroBoardSheet(model: model, entitlement: entitlement)
                     .presentationDetents([.medium, .large])
                     .presentationDragIndicator(.visible)
             case .subscription:
-                SubscriptionSheet(entitlement: entitlement)
-                    .presentationDetents([.fraction(0.92), .large])
-                    .presentationDragIndicator(.visible)
+                SubscriptionSheet(
+                    entitlement: entitlement,
+                    onPurchaseSuccess: {
+                        pendingSheetAfterDismiss = .remoteGuide
+                        activeSheet = nil
+                    },
+                    onOpenRemoteGuide: {
+                        pendingSheetAfterDismiss = .remoteGuide
+                        activeSheet = nil
+                    }
+                )
+                .presentationDetents([.fraction(0.92), .large])
+                .presentationDragIndicator(.visible)
+            case .remoteGuide:
+                RemoteSetupGuideSheet(
+                    hasPairedHost: model.activeProfile != nil,
+                    onOpenNetworkSettings: {
+                        pendingSheetAfterDismiss = .settings
+                        activeSheet = nil
+                    },
+                    onOpenPair: {
+                        pendingSheetAfterDismiss = .pair
+                        activeSheet = nil
+                    }
+                )
+                .presentationDetents([.fraction(0.92), .large])
+                .presentationDragIndicator(.visible)
             }
         }
         .task {
+            model.syncPremiumAccess(entitlement.isPremium)
             await updater.checkSilentlyIfNeeded()
+        }
+        .onChange(of: entitlement.isPremium) { _, newValue in
+            model.syncPremiumAccess(newValue)
         }
         .onChange(of: scenePhase) { _, newPhase in
             if newPhase == .background {
