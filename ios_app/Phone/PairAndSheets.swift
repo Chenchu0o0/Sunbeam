@@ -132,7 +132,12 @@ struct WindowPickerSheet: View {
                     Button {
                         UIImpactFeedbackGenerator(style: .light).impactOccurred()
                         localNotice = nil
-                        model.refreshWindows()
+                        if model.phase == .connected {
+                            model.refreshWindows()
+                        } else {
+                            model.handleAppBecameActive()
+                            localNotice = "当前未连接，正在重新连接电脑…"
+                        }
                         withAnimation(.easeInOut(duration: 0.45)) {
                             refreshAngle += 360
                         }
@@ -720,15 +725,89 @@ private struct HostNetworkDetailView: View {
     @State private var tailscaleText = ""
     @State private var customHostText = ""
 
+    private var connectionStateLabel: String {
+        switch model.phase {
+        case .connected:
+            if let rtt = model.rttMs {
+                return "已连接（\(rtt)ms）"
+            }
+            return "已连接"
+        case .connecting:
+            return "连接中…"
+        case .reconnecting:
+            return "重连中…"
+        case .disconnected:
+            return "未连接"
+        case .failed(let msg):
+            return "失败：\(msg)"
+        }
+    }
+
+    private var trimmedTailscaleIP: String {
+        tailscaleText.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     var body: some View {
         List {
             Section("当前连接状态") {
+                LabeledContent("连接状态", value: connectionStateLabel)
                 LabeledContent("当前线路", value: model.activeRoute?.rawValue ?? "未连接")
                 LabeledContent("主机权限", value: model.hostElevated ? "管理员（可控提权窗口）" : "普通权限")
                 LabeledContent("LAN", value: profile.lanIps.isEmpty ? "无" : profile.lanIps.joined(separator: ", "))
                 LabeledContent("端口", value: "\(profile.port)")
+                if let err = model.lastConnectionError, model.phase != .connected {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("最近错误")
+                            .font(.caption2)
+                            .foregroundStyle(SunbeamTheme.secondary)
+                        Text(err)
+                            .font(.caption)
+                            .foregroundStyle(SunbeamTheme.danger)
+                    }
+                    .padding(.vertical, 2)
+                }
             }
             .listRowBackground(SunbeamTheme.surface)
+
+            if model.isDiagnosingRoutes || !model.routeDiagnostics.isEmpty {
+                Section("线路测速诊断") {
+                    if model.isDiagnosingRoutes {
+                        HStack(spacing: 8) {
+                            ProgressView().controlSize(.small)
+                            Text("正在并发测速全部候选线路…")
+                                .font(.caption)
+                                .foregroundStyle(SunbeamTheme.secondary)
+                        }
+                    } else {
+                        ForEach(model.routeDiagnostics) { item in
+                            HStack(spacing: 8) {
+                                VStack(alignment: .leading, spacing: 1.5) {
+                                    Text(item.endpoint.kind.rawValue)
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(SunbeamTheme.ink)
+                                    Text(item.endpoint.address)
+                                        .font(.system(.caption2, design: .monospaced))
+                                        .foregroundStyle(SunbeamTheme.secondary)
+                                        .lineLimit(1)
+                                }
+                                Spacer(minLength: 8)
+                                if let rtt = item.rttMs {
+                                    Text("\(rtt)ms")
+                                        .font(.system(.caption, design: .monospaced).weight(.semibold))
+                                        .foregroundStyle(SunbeamTheme.online)
+                                } else {
+                                    Text(item.errorMessage ?? "不可达")
+                                        .font(.caption2)
+                                        .foregroundStyle(SunbeamTheme.danger)
+                                        .multilineTextAlignment(.trailing)
+                                }
+                            }
+                            .padding(.vertical, 1.5)
+                        }
+                    }
+                }
+                .listRowBackground(SunbeamTheme.surface)
+            }
 
             Section("远程直连地址") {
                 TextField("Tailscale IP（如 100.x.y.z，可选）", text: $tailscaleText)
@@ -750,24 +829,50 @@ private struct HostNetworkDetailView: View {
             Section {
                 Button {
                     UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                    var next = profile
-                    let ts = tailscaleText.trimmingCharacters(in: .whitespacesAndNewlines)
-                    next.tailscaleIp = ts.isEmpty ? nil : ts
-                    let c = customHostText.trimmingCharacters(in: .whitespacesAndNewlines)
-                    next.customHost = c.isEmpty ? nil : c
+                    let next = buildUpdatedProfile()
                     model.updateProfile(next)
-                    Task { await model.connectHost(next) }
+                    Task { await model.diagnoseAndConnect(next) }
                 } label: {
-                    HStack {
+                    HStack(spacing: 8) {
                         Spacer()
-                        Text("保存地址并重新测速")
-                            .font(.headline)
+                        if model.isDiagnosingRoutes {
+                            ProgressView().tint(.white)
+                        } else {
+                            Text("保存地址并重新测速")
+                                .font(.headline)
+                        }
                         Spacer()
                     }
                 }
                 .buttonStyle(SunbeamButtonStyle(primary: true))
+                .disabled(model.isDiagnosingRoutes)
                 .listRowBackground(Color.clear)
-                .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
+                .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 4, trailing: 0))
+
+                if !trimmedTailscaleIP.isEmpty {
+                    Button {
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        let next = buildUpdatedProfile()
+                        model.updateProfile(next)
+                        let tsEp = HostEndpoint(
+                            address: trimmedTailscaleIP,
+                            port: next.port,
+                            kind: .tailscale
+                        )
+                        Task { await model.connectDirectly(next, endpoint: tsEp) }
+                    } label: {
+                        HStack {
+                            Spacer()
+                            Text("强制通过 Tailscale 直连")
+                                .font(.subheadline.weight(.medium))
+                            Spacer()
+                        }
+                    }
+                    .buttonStyle(SunbeamButtonStyle(primary: false, compact: true))
+                    .disabled(model.isDiagnosingRoutes)
+                    .listRowBackground(Color.clear)
+                    .listRowInsets(EdgeInsets(top: 2, leading: 0, bottom: 6, trailing: 0))
+                }
             }
         }
         .scrollContentBackground(.hidden)
@@ -779,6 +884,15 @@ private struct HostNetworkDetailView: View {
             tailscaleText = profile.tailscaleIp ?? ""
             customHostText = profile.customHost ?? ""
         }
+    }
+
+    private func buildUpdatedProfile() -> HostProfile {
+        var next = profile
+        let ts = trimmedTailscaleIP
+        next.tailscaleIp = ts.isEmpty ? nil : ts
+        let c = customHostText.trimmingCharacters(in: .whitespacesAndNewlines)
+        next.customHost = c.isEmpty ? nil : c
+        return next
     }
 }
 

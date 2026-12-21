@@ -56,6 +56,7 @@ struct RemoteStageView: View {
     @State private var panOffset: CGSize = .zero
     @State private var ripplePoint: CGPoint?
     @State private var dragLocked = false
+    @State private var refreshAngle: Double = 0
 
     // 全屏态专属状态
     @State private var dockCollapsed = false
@@ -197,12 +198,24 @@ struct RemoteStageView: View {
                                     .frame(width: 36, height: 36)
                             }
                             Button {
-                                model.refreshWindows()
-                                model.startCapture(model.activeTarget)
+                                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                withAnimation(.easeInOut(duration: 0.45)) {
+                                    refreshAngle += 360
+                                }
+                                if model.phase == .connected {
+                                    model.refreshWindows()
+                                    model.startCapture(model.activeTarget)
+                                    model.sendJSON(["type": "ping", "ts": Int64(Date().timeIntervalSince1970 * 1000)])
+                                    model.showNotice("已刷新窗口与画面", duration: 1.5)
+                                } else if let profile = model.activeProfile {
+                                    model.showNotice("正在重新连接电脑…", duration: 2.0)
+                                    Task { await model.connectHost(profile) }
+                                }
                             } label: {
                                 Image(systemName: "arrow.clockwise")
                                     .font(.system(size: 14.5))
                                     .foregroundStyle(SunbeamTheme.ink.opacity(0.75))
+                                    .rotationEffect(.degrees(refreshAngle))
                                     .frame(width: 36, height: 36)
                             }
 

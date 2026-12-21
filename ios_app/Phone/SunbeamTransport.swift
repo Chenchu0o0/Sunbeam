@@ -4,8 +4,8 @@ import Network
 import Security
 import UIKit
 
-/// 自签 TLS SHA-256 指纹校验委托
-final class PinnedTLSDelegate: NSObject, URLSessionDelegate {
+/// 自签 TLS SHA-256 指纹校验委托（同时支持会话级与任务级挑战回调，兼容跨网 WebSocket）
+final class PinnedTLSDelegate: NSObject, URLSessionDelegate, URLSessionTaskDelegate {
     let expectedFingerprint: String?
     let allowSystemTrust: Bool
     var capturedFingerprint: String?
@@ -25,6 +25,22 @@ final class PinnedTLSDelegate: NSObject, URLSessionDelegate {
     func urlSession(
         _ session: URLSession,
         didReceive challenge: URLAuthenticationChallenge,
+        completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void
+    ) {
+        handleChallenge(challenge, completionHandler: completionHandler)
+    }
+
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        didReceive challenge: URLAuthenticationChallenge,
+        completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void
+    ) {
+        handleChallenge(challenge, completionHandler: completionHandler)
+    }
+
+    private func handleChallenge(
+        _ challenge: URLAuthenticationChallenge,
         completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void
     ) {
         guard challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust else {
@@ -103,6 +119,15 @@ struct HostProbeInfo {
     let port: Int
 }
 
+struct RouteDiagnostic: Identifiable, Equatable {
+    var id: String { "\(endpoint.kind.rawValue)-\(endpoint.address)-\(endpoint.port)" }
+    let endpoint: HostEndpoint
+    let rttMs: Int?
+    let errorMessage: String?
+
+    var isReachable: Bool { rttMs != nil }
+}
+
 enum ConnectionPhase: Equatable {
     case disconnected
     case connecting
@@ -120,6 +145,9 @@ final class SunbeamModel: ObservableObject {
     @Published var activeRoute: RouteKind?
     @Published var phase: ConnectionPhase = .disconnected
     @Published var rttMs: Int?
+    @Published var routeDiagnostics: [RouteDiagnostic] = []
+    @Published var isDiagnosingRoutes: Bool = false
+    @Published var lastConnectionError: String?
     @Published var keepAwake: Bool = true
     @Published var paused: Bool = false
     @Published var curtainEnabled: Bool = false
@@ -323,6 +351,7 @@ final class SunbeamModel: ObservableObject {
         }
         let delegate = PinnedTLSDelegate(expectedFingerprint: nil)
         let cfg = URLSessionConfiguration.ephemeral
+        cfg.waitsForConnectivity = false
         cfg.timeoutIntervalForRequest = 5
         let session = URLSession(configuration: cfg, delegate: delegate, delegateQueue: nil)
         defer { session.invalidateAndCancel() }
@@ -370,6 +399,7 @@ final class SunbeamModel: ObservableObject {
         }
         let delegate = PinnedTLSDelegate(expectedFingerprint: expectedFingerprint)
         let cfg = URLSessionConfiguration.ephemeral
+        cfg.waitsForConnectivity = false
         cfg.timeoutIntervalForRequest = 8
         let session = URLSession(configuration: cfg, delegate: delegate, delegateQueue: nil)
         defer { session.invalidateAndCancel() }
@@ -422,24 +452,65 @@ final class SunbeamModel: ObservableObject {
         return profile
     }
 
-    private func measureRtt(endpoint: HostEndpoint, fingerprint: String) async -> Int? {
-        guard let url = URL(string: "\(endpoint.httpsBase)/api/health") else { return nil }
+    static func describeError(_ error: Error) -> String {
+        let ns = error as NSError
+        if ns.domain == NSURLErrorDomain {
+            switch ns.code {
+            case NSURLErrorTimedOut:
+                return "连接超时"
+            case NSURLErrorCannotConnectToHost:
+                return "无法连接端口"
+            case NSURLErrorNetworkConnectionLost:
+                return "连接中断"
+            case NSURLErrorNotConnectedToInternet:
+                return "网络不可用"
+            case NSURLErrorServerCertificateUntrusted, NSURLErrorSecureConnectionFailed, NSURLErrorCancelled:
+                return "TLS/证书校验失败 (\(ns.code))"
+            case NSURLErrorCannotFindHost:
+                return "无法解析地址"
+            default:
+                return "(\(ns.code)) \(error.localizedDescription)"
+            }
+        }
+        return error.localizedDescription
+    }
+
+    private func probeEndpoint(_ endpoint: HostEndpoint, fingerprint: String) async -> RouteDiagnostic {
+        guard let url = URL(string: "\(endpoint.httpsBase)/api/health") else {
+            return RouteDiagnostic(endpoint: endpoint, rttMs: nil, errorMessage: "地址格式无效")
+        }
         let delegate = PinnedTLSDelegate(
             expectedFingerprint: endpoint.usesSystemTrust ? nil : fingerprint,
             allowSystemTrust: endpoint.usesSystemTrust
         )
         let cfg = URLSessionConfiguration.ephemeral
+        cfg.waitsForConnectivity = false
         cfg.timeoutIntervalForRequest = (endpoint.kind == .lan) ? 1.5 : 5.0
         let session = URLSession(configuration: cfg, delegate: delegate, delegateQueue: nil)
         defer { session.invalidateAndCancel() }
         let start = Date()
         do {
             let (_, resp) = try await session.data(from: url)
-            if let http = resp as? HTTPURLResponse, http.statusCode == 200 {
-                return Int(Date().timeIntervalSince(start) * 1000)
+            if let http = resp as? HTTPURLResponse {
+                if http.statusCode == 200 {
+                    let rtt = Int(Date().timeIntervalSince(start) * 1000)
+                    return RouteDiagnostic(endpoint: endpoint, rttMs: rtt, errorMessage: nil)
+                }
+                return RouteDiagnostic(endpoint: endpoint, rttMs: nil, errorMessage: "HTTP \(http.statusCode)")
             }
-        } catch {}
-        return nil
+            return RouteDiagnostic(endpoint: endpoint, rttMs: nil, errorMessage: "无效响应")
+        } catch {
+            if let captured = delegate.capturedFingerprint,
+               !endpoint.usesSystemTrust,
+               captured != fingerprint.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() {
+                return RouteDiagnostic(endpoint: endpoint, rttMs: nil, errorMessage: "证书指纹不匹配")
+            }
+            return RouteDiagnostic(endpoint: endpoint, rttMs: nil, errorMessage: Self.describeError(error))
+        }
+    }
+
+    private func measureRtt(endpoint: HostEndpoint, fingerprint: String) async -> Int? {
+        await probeEndpoint(endpoint, fingerprint: fingerprint).rttMs
     }
 
     private func measureRtt(address: String, port: Int, fingerprint: String) async -> Int? {
@@ -504,8 +575,90 @@ final class SunbeamModel: ObservableObject {
         openWebSocket(profile: profile, endpoint: chosen)
     }
 
+    /// 逐路测速诊断全部候选地址并选最优线路连接（供「主机网络与线路」页面调用）
+    func diagnoseAndConnect(_ profile: HostProfile) async {
+        disconnect(manual: true)
+        manualDisconnect = false
+        activeProfile = profile
+        keepAwake = profile.keepAwake
+        saveHosts()
+        phase = .connecting
+        reconnectAttempt = 0
+        lastConnectionError = nil
+
+        let candidates = profile.candidates
+        guard !candidates.isEmpty else {
+            routeDiagnostics = []
+            phase = .failed("没有可用的主机地址")
+            return
+        }
+
+        isDiagnosingRoutes = true
+        var results: [RouteDiagnostic] = []
+        await withTaskGroup(of: RouteDiagnostic.self) { group in
+            for ep in candidates {
+                group.addTask {
+                    await self.probeEndpoint(ep, fingerprint: profile.fingerprint)
+                }
+            }
+            for await diag in group {
+                results.append(diag)
+            }
+        }
+        results.sort { lhs, rhs in
+            switch (lhs.rttMs, rhs.rttMs) {
+            case let (l?, r?): return l < r
+            case (_?, nil): return true
+            case (nil, _?): return false
+            default: return lhs.endpoint.kind.rawValue > rhs.endpoint.kind.rawValue
+            }
+        }
+        routeDiagnostics = results
+        isDiagnosingRoutes = false
+
+        if let best = results.first(where: { $0.isReachable }) {
+            activeRoute = best.endpoint.kind
+            activeEndpoint = best.endpoint
+            rttMs = best.rttMs
+            openWebSocket(profile: profile, endpoint: best.endpoint)
+        } else {
+            let chosen = fallbackEndpoint(for: profile, attempt: 0)
+            lastConnectionError = results.first?.errorMessage ?? "所有线路探测超时"
+            activeRoute = chosen.kind
+            activeEndpoint = chosen
+            rttMs = nil
+            openWebSocket(profile: profile, endpoint: chosen)
+        }
+    }
+
+    /// 跳过 LAN，强制通过指定线路（如 Tailscale）测速并建立连接
+    func connectDirectly(_ profile: HostProfile, endpoint: HostEndpoint) async {
+        disconnect(manual: true)
+        manualDisconnect = false
+        activeProfile = profile
+        keepAwake = profile.keepAwake
+        saveHosts()
+        phase = .connecting
+        reconnectAttempt = 0
+        lastConnectionError = nil
+        isDiagnosingRoutes = true
+
+        let diag = await probeEndpoint(endpoint, fingerprint: profile.fingerprint)
+        routeDiagnostics = [diag]
+        isDiagnosingRoutes = false
+
+        activeRoute = endpoint.kind
+        activeEndpoint = endpoint
+        rttMs = diag.rttMs
+        if !diag.isReachable {
+            lastConnectionError = diag.errorMessage
+        }
+        openWebSocket(profile: profile, endpoint: endpoint)
+    }
+
     private func openWebSocket(profile: HostProfile, endpoint: HostEndpoint) {
         guard let url = endpoint.wssURL else {
+            lastConnectionError = "无效的 WebSocket 地址"
             phase = .failed("无效的 WebSocket 地址")
             return
         }
@@ -515,7 +668,10 @@ final class SunbeamModel: ObservableObject {
             expectedFingerprint: endpoint.usesSystemTrust ? nil : profile.fingerprint,
             allowSystemTrust: endpoint.usesSystemTrust
         )
-        let session = URLSession(configuration: .ephemeral, delegate: delegate, delegateQueue: nil)
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.waitsForConnectivity = false
+        cfg.timeoutIntervalForRequest = (endpoint.kind == .lan) ? 4.0 : 8.0
+        let session = URLSession(configuration: cfg, delegate: delegate, delegateQueue: nil)
         wsSession = session
         let task = session.webSocketTask(with: url)
         task.maximumMessageSize = 16 * 1024 * 1024
@@ -545,7 +701,8 @@ final class SunbeamModel: ObservableObject {
                         break
                     }
                     self.receiveLoop(task: task, profile: profile, endpoint: endpoint)
-                case .failure:
+                case .failure(let error):
+                    self.lastConnectionError = Self.describeError(error)
                     self.handleSocketLost(profile: profile, endpoint: endpoint)
                 }
             }
@@ -577,6 +734,7 @@ final class SunbeamModel: ObservableObject {
         switch type {
         case "auth.ok":
             phase = .connected
+            lastConnectionError = nil
             reconnectAttempt = 0
             lastPongAt = Date()
             keepAwake = map["keep_awake"] as? Bool ?? keepAwake
@@ -691,7 +849,7 @@ final class SunbeamModel: ObservableObject {
     func handleAppBecameActive() {
         guard let profile = activeProfile else { return }
         switch phase {
-        case .disconnected, .failed:
+        case .disconnected, .failed, .reconnecting:
             Task { await connectHost(profile) }
         case .connected:
             let stale = lastPongAt.map { Date().timeIntervalSince($0) > 4.0 } ?? true
@@ -709,7 +867,7 @@ final class SunbeamModel: ObservableObject {
                     }
                 }
             }
-        case .connecting, .reconnecting:
+        case .connecting:
             break
         }
     }
