@@ -5,6 +5,8 @@ import SwiftUI
 // MARK: - 1:1 窗口选择器 WindowPickerSheet（带搜索框、查看主屏幕、隐私幕布、应用窗口）
 struct WindowPickerSheet: View {
     @ObservedObject var model: SunbeamModel
+    @ObservedObject var entitlement: EntitlementManager
+    let onRequirePremium: () -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var query = ""
     @State private var refreshSpin = false
@@ -38,13 +40,85 @@ struct WindowPickerSheet: View {
 
                     Toggle(isOn: Binding(
                         get: { model.curtainEnabled },
-                        set: { model.setCurtain($0) }
+                        set: { next in
+                            if next && !entitlement.canUse(.privacyCurtain) {
+                                onRequirePremium()
+                                return
+                            }
+                            model.setCurtain(next)
+                        }
                     )) {
-                        Label("隐私幕布", systemImage: "eye.slash")
-                            .foregroundStyle(Station.ink)
+                        HStack(spacing: 6) {
+                            Label("隐私幕布", systemImage: "eye.slash")
+                                .foregroundStyle(Station.ink)
+                            if !entitlement.canUse(.privacyCurtain) {
+                                ProBadge()
+                            }
+                        }
                     }
                     .tint(Station.online)
                     .sensoryFeedback(.impact(flexibility: .soft, intensity: 0.8), trigger: model.curtainEnabled)
+
+                    Button {
+                        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                        guard entitlement.canUse(.privacyCurtain) else {
+                            onRequirePremium()
+                            return
+                        }
+                        model.lockHostScreen()
+                        dismiss()
+                    } label: {
+                        HStack {
+                            Label("远程锁屏", systemImage: "lock.fill")
+                                .foregroundStyle(Station.ink)
+                            Spacer()
+                            if !entitlement.canUse(.privacyCurtain) {
+                                ProBadge()
+                            }
+                        }
+                    }
+
+                    Button {
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        guard entitlement.canUse(.clipboardSync) else {
+                            onRequirePremium()
+                            return
+                        }
+                        model.pullHostClipboard()
+                        dismiss()
+                    } label: {
+                        HStack {
+                            Label("拉取电脑剪贴板到手机", systemImage: "arrow.down.doc")
+                                .foregroundStyle(Station.ink)
+                            Spacer()
+                            if !entitlement.canUse(.clipboardSync) {
+                                ProBadge()
+                            }
+                        }
+                    }
+
+                    Button {
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        guard entitlement.canUse(.clipboardSync) else {
+                            onRequirePremium()
+                            return
+                        }
+                        if let text = UIPasteboard.general.string, !text.isEmpty {
+                            model.pushClipboardToHost(text)
+                            dismiss()
+                        } else {
+                            model.showNotice("手机剪贴板暂无文本", duration: 2.5)
+                        }
+                    } label: {
+                        HStack {
+                            Label("推送手机剪贴板到电脑", systemImage: "arrow.up.doc")
+                                .foregroundStyle(Station.ink)
+                            Spacer()
+                            if !entitlement.canUse(.clipboardSync) {
+                                ProBadge()
+                            }
+                        }
+                    }
 
                     Button {
                         UIImpactFeedbackGenerator(style: .light).impactOccurred()
@@ -286,6 +360,8 @@ struct SentHistorySheet: View {
 struct PhoneSettingsSheet: View {
     @ObservedObject var model: SunbeamModel
     @ObservedObject var voice: VoiceEngine
+    @ObservedObject var entitlement: EntitlementManager
+    let onOpenPaywall: () -> Void
     @Environment(\.dismiss) private var dismiss
 
     @State private var barkText = ""
@@ -296,6 +372,58 @@ struct PhoneSettingsSheet: View {
     var body: some View {
         NavigationStack {
             List {
+                Section("版本与权益") {
+                    Button {
+                        UISelectionFeedbackGenerator().selectionChanged()
+                        onOpenPaywall()
+                    } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: entitlement.isPremium ? "checkmark.seal.fill" : "sparkles")
+                                .font(.title3)
+                                .foregroundStyle(entitlement.isPremium ? Station.online : Station.ink)
+                            VStack(alignment: .leading, spacing: 2) {
+                                HStack(spacing: 6) {
+                                    Text(entitlement.isPremium ? "Sunbeam Premium" : "升级 Sunbeam Premium")
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(Station.ink)
+                                    if !entitlement.isPremium {
+                                        ProBadge()
+                                    }
+                                }
+                                Text(entitlement.isPremium ? (entitlement.licenseLabel ?? "已解锁全部进阶能力") : "当前全部基础功能永久免费，点击查看进阶权益")
+                                    .font(.caption2)
+                                    .foregroundStyle(Station.ink.opacity(0.55))
+                            }
+                            Spacer()
+                            Image(systemName: "chevron.right")
+                                .font(.caption)
+                                .foregroundStyle(Station.ink.opacity(0.35))
+                        }
+                        .padding(.vertical, 2)
+                    }
+
+                    Toggle(isOn: Binding(
+                        get: { entitlement.biometricLockEnabled },
+                        set: { next in
+                            if next && !entitlement.canUse(.biometricLock) {
+                                onOpenPaywall()
+                                return
+                            }
+                            entitlement.setBiometricLock(next)
+                        }
+                    )) {
+                        HStack(spacing: 6) {
+                            Label("Face ID 应用锁", systemImage: "faceid")
+                                .foregroundStyle(Station.ink)
+                            if !entitlement.canUse(.biometricLock) {
+                                ProBadge()
+                            }
+                        }
+                    }
+                    .tint(Station.online)
+                    .sensoryFeedback(.impact(flexibility: .soft, intensity: 0.8), trigger: entitlement.biometricLockEnabled)
+                }
+
                 if let profile = model.activeProfile {
                     Section("画质与控制") {
                         Picker("画面清晰度", selection: Binding(

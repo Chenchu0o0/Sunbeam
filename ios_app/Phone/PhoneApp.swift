@@ -4,10 +4,11 @@ import SwiftUI
 struct SunbeamApp: App {
     @StateObject private var model = SunbeamModel()
     @StateObject private var voice = VoiceEngine()
+    @StateObject private var entitlement = EntitlementManager()
 
     var body: some Scene {
         WindowGroup {
-            RemoteDesktopView(model: model, voice: voice)
+            RemoteDesktopView(model: model, voice: voice, entitlement: entitlement)
                 .preferredColorScheme(.light)
         }
     }
@@ -22,6 +23,8 @@ private enum ActiveSheet: String, Identifiable {
     case draftEditor
     case terminal
     case imageUpload
+    case macroBoard
+    case paywall
 
     var id: String { rawValue }
 }
@@ -30,6 +33,7 @@ private enum ActiveSheet: String, Identifiable {
 struct RemoteDesktopView: View {
     @ObservedObject var model: SunbeamModel
     @ObservedObject var voice: VoiceEngine
+    @ObservedObject var entitlement: EntitlementManager
     @Environment(\.scenePhase) private var scenePhase
 
     @State private var manualPadOpen = false
@@ -56,6 +60,12 @@ struct RemoteDesktopView: View {
             } else {
                 connectedStage
             }
+
+            if entitlement.isAppLocked {
+                BiometricLockOverlay(entitlement: entitlement)
+                    .transition(.opacity)
+                    .zIndex(99)
+            }
         }
         .sheet(item: $activeSheet, onDismiss: {
             if let next = pendingSheetAfterDismiss {
@@ -67,9 +77,12 @@ struct RemoteDesktopView: View {
         }) { sheet in
             switch sheet {
             case .windowPicker:
-                WindowPickerSheet(model: model)
-                    .presentationDetents([.medium, .fraction(0.92)])
-                    .presentationDragIndicator(.visible)
+                WindowPickerSheet(model: model, entitlement: entitlement, onRequirePremium: {
+                    pendingSheetAfterDismiss = .paywall
+                    activeSheet = nil
+                })
+                .presentationDetents([.medium, .fraction(0.92)])
+                .presentationDragIndicator(.visible)
             case .deviceShelf:
                 DeviceShelfSheet(model: model, onOpenPair: {
                     pendingSheetAfterDismiss = .pair
@@ -82,9 +95,12 @@ struct RemoteDesktopView: View {
                     .presentationDetents([.medium, .fraction(0.92)])
                     .presentationDragIndicator(.visible)
             case .settings:
-                PhoneSettingsSheet(model: model, voice: voice)
-                    .presentationDetents([.fraction(0.93)])
-                    .presentationDragIndicator(.visible)
+                PhoneSettingsSheet(model: model, voice: voice, entitlement: entitlement, onOpenPaywall: {
+                    pendingSheetAfterDismiss = .paywall
+                    activeSheet = nil
+                })
+                .presentationDetents([.fraction(0.93)])
+                .presentationDragIndicator(.visible)
             case .pair:
                 PairScannerSheet(model: model)
                     .presentationDetents([.large])
@@ -100,11 +116,24 @@ struct RemoteDesktopView: View {
                 ImageUploadSheet(model: model)
                     .presentationDetents([.medium, .large])
                     .presentationDragIndicator(.visible)
+            case .macroBoard:
+                MacroBoardSheet(model: model, entitlement: entitlement)
+                    .presentationDetents([.medium, .large])
+                    .presentationDragIndicator(.visible)
+            case .paywall:
+                PaywallSheet(entitlement: entitlement)
+                    .presentationDetents([.fraction(0.92), .large])
+                    .presentationDragIndicator(.visible)
             }
         }
         .onChange(of: scenePhase) { _, newPhase in
-            if newPhase == .active {
+            if newPhase == .background {
+                entitlement.lockIfNeeded()
+            } else if newPhase == .active {
                 model.handleAppBecameActive()
+                if entitlement.isAppLocked {
+                    Task { await entitlement.authenticateBiometric() }
+                }
             }
         }
     }
@@ -121,6 +150,13 @@ struct RemoteDesktopView: View {
                             withAnimation(.spring(duration: 0.36, bounce: 0.08)) {
                                 manualPadOpen.toggle()
                                 if manualPadOpen { phoneInputActive = false }
+                            }
+                        }
+                        topIcon("bolt.fill", active: false) {
+                            if entitlement.canUse(.macroBoard) {
+                                activeSheet = .macroBoard
+                            } else {
+                                activeSheet = .paywall
                             }
                         }
                         topIcon("terminal", active: false) { activeSheet = .terminal }

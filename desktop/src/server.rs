@@ -18,8 +18,8 @@ use crate::config::HostConfig;
 use crate::curtain::CurtainState;
 use crate::discovery::HostAddresses;
 use crate::input::{
-    current_cursor_normalized, handle_image_paste, handle_key, handle_mouse, handle_text,
-    is_process_elevated,
+    current_cursor_normalized, get_clipboard_text, handle_image_paste, handle_key, handle_mouse,
+    handle_text, is_process_elevated, lock_workstation, set_clipboard_text,
 };
 use crate::notifier::Notifier;
 use crate::power::KeepAwakeGuard;
@@ -521,6 +521,59 @@ async fn handle_ws(socket: WebSocket, state: AppState) {
                                     elevated: is_process_elevated(),
                                     paired_count,
                                 }).await;
+                            }
+                            ClientMessage::PowerLock => {
+                                let ok = tokio::task::spawn_blocking(lock_workstation)
+                                    .await
+                                    .unwrap_or(false);
+                                send_json(
+                                    &out_tx,
+                                    &ServerMessage::NotifyResult {
+                                        ok,
+                                        message: if ok {
+                                            "电脑已锁定".to_string()
+                                        } else {
+                                            "远程锁屏失败".to_string()
+                                        },
+                                    },
+                                )
+                                .await;
+                            }
+                            ClientMessage::ClipboardPull => {
+                                let res = tokio::task::spawn_blocking(get_clipboard_text)
+                                    .await
+                                    .unwrap_or_else(|e| Err(format!("读取失败: {e}")));
+                                let msg = match res {
+                                    Ok(text) => ServerMessage::ClipboardResult {
+                                        ok: true,
+                                        text: Some(text),
+                                        message: "已读取电脑剪贴板".to_string(),
+                                    },
+                                    Err(err) => ServerMessage::ClipboardResult {
+                                        ok: false,
+                                        text: None,
+                                        message: err,
+                                    },
+                                };
+                                send_json(&out_tx, &msg).await;
+                            }
+                            ClientMessage::ClipboardPush { text } => {
+                                let res = tokio::task::spawn_blocking(move || set_clipboard_text(&text))
+                                    .await
+                                    .unwrap_or_else(|e| Err(format!("写入失败: {e}")));
+                                let msg = match res {
+                                    Ok(()) => ServerMessage::ClipboardResult {
+                                        ok: true,
+                                        text: None,
+                                        message: "已写入电脑剪贴板".to_string(),
+                                    },
+                                    Err(err) => ServerMessage::ClipboardResult {
+                                        ok: false,
+                                        text: None,
+                                        message: err,
+                                    },
+                                };
+                                send_json(&out_tx, &msg).await;
                             }
                             ClientMessage::CurtainSet { enabled } => {
                                 state.curtain.set_enabled(enabled);

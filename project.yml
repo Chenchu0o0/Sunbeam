@@ -55,3 +55,4 @@ targets:
         INFOPLIST_KEY_NSLocalNetworkUsageDescription: 用于发现并直连局域网内的 Sunbeam 桌面伴侣。
         INFOPLIST_KEY_NSMicrophoneUsageDescription: 按住说话将指令实时转写为可编辑草稿，上滑取消会丢弃录音。
         INFOPLIST_KEY_NSSpeechRecognitionUsageDescription: 使用系统原生语音识别将语音转写为文本草稿。
+        INFOPLIST_KEY_NSFaceIDUsageDescription: 使用 Face ID 保护你的 Sunbeam 远程桌面连接。

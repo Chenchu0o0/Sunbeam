@@ -178,6 +178,14 @@ pub enum ClientMessage {
     PowerKeepAwake {
         enabled: bool,
     },
+    #[serde(rename = "power.lock")]
+    PowerLock,
+    #[serde(rename = "clipboard.pull")]
+    ClipboardPull,
+    #[serde(rename = "clipboard.push")]
+    ClipboardPush {
+        text: String,
+    },
     #[serde(rename = "curtain.set")]
     CurtainSet {
         enabled: bool,
@@ -255,6 +263,12 @@ pub enum ServerMessage {
     #[serde(rename = "image.paste.result")]
     ImagePasteResult {
         ok: bool,
+        message: String,
+    },
+    #[serde(rename = "clipboard.result")]
+    ClipboardResult {
+        ok: bool,
+        text: Option<String>,
         message: String,
     },
     Error {

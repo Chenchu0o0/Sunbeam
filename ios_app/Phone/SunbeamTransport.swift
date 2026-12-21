@@ -643,6 +643,15 @@ final class SunbeamModel: ObservableObject {
             if let msg = map["message"] as? String, !msg.isEmpty {
                 showNotice(msg, duration: 3.5)
             }
+        case "clipboard.result":
+            let ok = map["ok"] as? Bool ?? false
+            let msg = map["message"] as? String ?? (ok ? "剪贴板同步成功" : "剪贴板同步失败")
+            if ok, let remoteText = map["text"] as? String {
+                UIPasteboard.general.string = remoteText
+                showNotice("已复制电脑剪贴板到手机（\(remoteText.count) 字）", duration: 3.0)
+            } else {
+                showNotice(msg, duration: 3.0)
+            }
         case "pong":
             lastPongAt = Date()
             if let ts = (map["ts"] as? NSNumber)?.int64Value {
@@ -885,6 +894,18 @@ final class SunbeamModel: ObservableObject {
     func setCurtain(_ enabled: Bool) {
         curtainEnabled = enabled
         sendJSON(["type": "curtain.set", "enabled": enabled])
+    }
+
+    func lockHostScreen() {
+        sendJSON(["type": "power.lock"])
+    }
+
+    func pullHostClipboard() {
+        sendJSON(["type": "clipboard.pull"])
+    }
+
+    func pushClipboardToHost(_ text: String) {
+        sendJSON(["type": "clipboard.push", "text": text])
     }
 
     func updateNotifyConfig(barkUrl: String?, ntfyUrl: String?) {

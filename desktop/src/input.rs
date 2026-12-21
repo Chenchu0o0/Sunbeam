@@ -79,6 +79,10 @@ fn is_extended_vk(vk: u16) -> bool {
     )
 }
 
+fn encode_utf16_nul(text: &str) -> Vec<u16> {
+    text.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
 fn save_upload_backup(image_bytes: &[u8]) {
     let dir = std::env::temp_dir().join("SunbeamUploads");
     if std::fs::create_dir_all(&dir).is_err() {
@@ -154,13 +158,14 @@ pub fn is_process_elevated() -> bool {
 mod win_impl {
     use super::*;
     use std::mem::size_of;
-    use windows::Win32::Foundation::{GlobalFree, HANDLE, HWND, POINT, RECT};
+    use windows::Win32::Foundation::{GlobalFree, HANDLE, HGLOBAL, HWND, POINT, RECT};
     use windows::Win32::System::DataExchange::{
-        CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData,
+        CloseClipboard, EmptyClipboard, GetClipboardData, OpenClipboard, SetClipboardData,
     };
     use windows::Win32::System::Memory::{
         GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE,
     };
+    use windows::Win32::System::Shutdown::LockWorkStation;
     use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
     use windows::Win32::UI::Input::KeyboardAndMouse::{
         MapVirtualKeyW, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT,
@@ -172,6 +177,7 @@ mod win_impl {
     };
 
     const CF_DIB_ID: u32 = 8;
+    const CF_UNICODETEXT_ID: u32 = 13;
     use windows::Win32::UI::WindowsAndMessaging::{
         GetCursorPos, GetForegroundWindow, GetSystemMetrics, GetWindowRect,
         GetWindowThreadProcessId, IsIconic, SetForegroundWindow, ShowWindow, SM_CXSCREEN,
@@ -627,11 +633,98 @@ mod win_impl {
         }
         ok
     }
+
+    pub fn lock_workstation() -> bool {
+        unsafe { LockWorkStation().is_ok() }
+    }
+
+    pub fn get_clipboard_text() -> Result<String, String> {
+        unsafe {
+            let mut opened = false;
+            for _ in 0..5 {
+                if OpenClipboard(HWND::default()).is_ok() {
+                    opened = true;
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            if !opened {
+                return Err("无法打开 Windows 剪贴板".to_string());
+            }
+
+            let res = (|| -> Result<String, String> {
+                let handle = GetClipboardData(CF_UNICODETEXT_ID)
+                    .map_err(|_| "电脑剪贴板暂无文本内容".to_string())?;
+                let hglobal = HGLOBAL(handle.0);
+                let ptr = GlobalLock(hglobal) as *const u16;
+                if ptr.is_null() {
+                    return Err("读取剪贴板内存失败".to_string());
+                }
+                let mut len = 0usize;
+                let max_units = 256 * 1024;
+                while len < max_units && *ptr.add(len) != 0 {
+                    len += 1;
+                }
+                let slice = std::slice::from_raw_parts(ptr, len);
+                let text = String::from_utf16_lossy(slice);
+                let _ = GlobalUnlock(hglobal);
+                Ok(text)
+            })();
+
+            let _ = CloseClipboard();
+            res
+        }
+    }
+
+    pub fn set_clipboard_text(text: &str) -> Result<(), String> {
+        let wide = encode_utf16_nul(text);
+        let byte_len = wide.len() * std::mem::size_of::<u16>();
+        unsafe {
+            let mut opened = false;
+            for _ in 0..5 {
+                if OpenClipboard(HWND::default()).is_ok() {
+                    opened = true;
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            if !opened {
+                return Err("无法打开 Windows 剪贴板".to_string());
+            }
+            if EmptyClipboard().is_err() {
+                let _ = CloseClipboard();
+                return Err("清空 Windows 剪贴板失败".to_string());
+            }
+            let hmem = match GlobalAlloc(GMEM_MOVEABLE, byte_len) {
+                Ok(h) => h,
+                Err(_) => {
+                    let _ = CloseClipboard();
+                    return Err("分配剪贴板内存失败".to_string());
+                }
+            };
+            let ptr = GlobalLock(hmem);
+            if ptr.is_null() {
+                let _ = GlobalFree(hmem);
+                let _ = CloseClipboard();
+                return Err("锁定剪贴板内存失败".to_string());
+            }
+            std::ptr::copy_nonoverlapping(wide.as_ptr() as *const u8, ptr as *mut u8, byte_len);
+            let _ = GlobalUnlock(hmem);
+            if SetClipboardData(CF_UNICODETEXT_ID, HANDLE(hmem.0)).is_err() {
+                let _ = GlobalFree(hmem);
+                let _ = CloseClipboard();
+                return Err("写入文本到 Windows 剪贴板失败".to_string());
+            }
+            let _ = CloseClipboard();
+            Ok(())
+        }
+    }
 }
 
 #[cfg(windows)]
 pub use win_impl::{
-    current_cursor_normalized, handle_image_paste, handle_key, handle_mouse, handle_text,
+    current_cursor_normalized, get_clipboard_text, handle_image_paste, handle_key, handle_mouse,
+    handle_text, lock_workstation, set_clipboard_text,
 };
 
 #[cfg(not(windows))]
@@ -667,6 +760,18 @@ pub fn handle_image_paste(
     _submit_enter: bool,
 ) -> Result<String, String> {
     Err("仅支持 Windows 桌面端粘贴图片".to_string())
+}
+#[cfg(not(windows))]
+pub fn lock_workstation() -> bool {
+    false
+}
+#[cfg(not(windows))]
+pub fn get_clipboard_text() -> Result<String, String> {
+    Err("仅支持 Windows 桌面端读取剪贴板".to_string())
+}
+#[cfg(not(windows))]
+pub fn set_clipboard_text(_text: &str) -> Result<(), String> {
+    Err("仅支持 Windows 桌面端写入剪贴板".to_string())
 }
 
 #[cfg(test)]
@@ -746,5 +851,12 @@ mod tests {
         assert!(is_extended_vk(0x5B)); // LWin
         assert!(!is_extended_vk(0x41)); // A
         assert!(!is_extended_vk(0x0D)); // Enter
+    }
+
+    #[test]
+    fn encodes_utf16_nul_terminated() {
+        let wide = encode_utf16_nul("晴束");
+        assert_eq!(wide.last().copied(), Some(0));
+        assert_eq!(String::from_utf16_lossy(&wide[..wide.len() - 1]), "晴束");
     }
 }
