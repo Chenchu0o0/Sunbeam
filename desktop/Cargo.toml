@@ -12,6 +12,7 @@ clap = { version = "4.5", features = ["derive"] }
 futures-util = "0.3"
 hex = "0.4"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+jpeg-encoder = "0.6"
 mdns-sd = "0.11"
 qrcode = "0.14"
 rand = "0.8"

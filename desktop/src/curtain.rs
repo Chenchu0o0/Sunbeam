@@ -1,8 +1,9 @@
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 
 /// 远程真·物理隐私幕布控制器（Windows 上创建全屏防窥黑幕并通过 WDA_EXCLUDEFROMCAPTURE 让截屏穿透）
 pub struct CurtainState {
-    enabled: AtomicBool,
+    enabled: Arc<AtomicBool>,
     #[cfg(windows)]
     tx: std::sync::mpsc::Sender<CurtainCmd>,
 }
@@ -22,27 +23,23 @@ impl Default for CurtainState {
 
 impl CurtainState {
     pub fn new() -> Self {
+        let enabled = Arc::new(AtomicBool::new(false));
         #[cfg(windows)]
         {
             let (tx, rx) = std::sync::mpsc::channel::<CurtainCmd>();
+            let enabled_bg = enabled.clone();
             std::thread::Builder::new()
                 .name("sunbeam-curtain".to_string())
-                .spawn(move || win_impl::run_curtain_thread(rx))
+                .spawn(move || win_impl::run_curtain_thread(rx, enabled_bg))
                 .expect("无法启动隐私幕布线程");
-            Self {
-                enabled: AtomicBool::new(false),
-                tx,
-            }
+            Self { enabled, tx }
         }
         #[cfg(not(windows))]
         {
-            Self {
-                enabled: AtomicBool::new(false),
-            }
+            Self { enabled }
         }
     }
 
-    #[allow(dead_code)]
     pub fn is_enabled(&self) -> bool {
         self.enabled.load(Ordering::Relaxed)
     }
@@ -160,7 +157,7 @@ mod win_impl {
         Some(hwnd)
     }
 
-    pub fn run_curtain_thread(rx: Receiver<CurtainCmd>) {
+    pub fn run_curtain_thread(rx: Receiver<CurtainCmd>, enabled: std::sync::Arc<std::sync::atomic::AtomicBool>) {
         let hinstance = ensure_class_registered();
         let mut active_hwnd: Option<HWND> = None;
 
@@ -173,6 +170,9 @@ mod win_impl {
                             if let Some(hinst) = hinstance {
                                 active_hwnd = unsafe { create_curtain_window(hinst) };
                             }
+                            if active_hwnd.is_none() {
+                                enabled.store(false, std::sync::atomic::Ordering::Relaxed);
+                            }
                         }
                     }
                     Ok(CurtainCmd::Hide) => {
@@ -181,6 +181,7 @@ mod win_impl {
                                 let _ = DestroyWindow(hwnd);
                             }
                         }
+                        enabled.store(false, std::sync::atomic::Ordering::Relaxed);
                     }
                     Ok(CurtainCmd::Shutdown) | Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                         should_quit = true;

@@ -1,6 +1,7 @@
 import AVFoundation
 import PhotosUI
 import SwiftUI
+import UniformTypeIdentifiers
 
 // MARK: - 1:1 窗口选择器 WindowPickerSheet（带搜索框、查看主屏幕、隐私幕布、应用窗口）
 struct WindowPickerSheet: View {
@@ -9,7 +10,8 @@ struct WindowPickerSheet: View {
     let onRequirePremium: () -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var query = ""
-    @State private var refreshSpin = false
+    @State private var refreshAngle: Double = 0
+    @State private var localNotice: String?
 
     private var filtered: [RemoteWindow] {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -22,6 +24,12 @@ struct WindowPickerSheet: View {
     var body: some View {
         NavigationStack {
             List {
+                if let notice = localNotice {
+                    Text(notice)
+                        .font(.footnote)
+                        .foregroundStyle(Station.danger)
+                }
+
                 Section("快捷操作") {
                     Button {
                         UISelectionFeedbackGenerator().selectionChanged()
@@ -42,6 +50,7 @@ struct WindowPickerSheet: View {
                         get: { model.curtainEnabled },
                         set: { next in
                             if next && !entitlement.canUse(.privacyCurtain) {
+                                UIImpactFeedbackGenerator(style: .light).impactOccurred()
                                 onRequirePremium()
                                 return
                             }
@@ -107,7 +116,7 @@ struct WindowPickerSheet: View {
                             model.pushClipboardToHost(text)
                             dismiss()
                         } else {
-                            model.showNotice("手机剪贴板暂无文本", duration: 2.5)
+                            localNotice = "手机剪贴板暂无文本"
                         }
                     } label: {
                         HStack {
@@ -122,14 +131,15 @@ struct WindowPickerSheet: View {
 
                     Button {
                         UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        localNotice = nil
                         model.refreshWindows()
                         withAnimation(.easeInOut(duration: 0.45)) {
-                            refreshSpin.toggle()
+                            refreshAngle += 360
                         }
                     } label: {
                         HStack {
                             Image(systemName: "arrow.clockwise")
-                                .rotationEffect(.degrees(refreshSpin ? 360 : 0))
+                                .rotationEffect(.degrees(refreshAngle))
                             Text("刷新窗口列表")
                         }
                         .foregroundStyle(Station.ink)
@@ -1042,6 +1052,19 @@ struct TerminalSheet: View {
     }
 }
 
+private struct PickedImageTransferable: Transferable {
+    let image: UIImage
+
+    static var transferRepresentation: some TransferRepresentation {
+        DataRepresentation(importedContentType: .image) { data in
+            guard let img = UIImage(data: data) else {
+                throw NSError(domain: "Sunbeam", code: -1, userInfo: [NSLocalizedDescriptionKey: "无法解码图片"])
+            }
+            return PickedImageTransferable(image: img)
+        }
+    }
+}
+
 // MARK: - 选项 1：手机截图 / 图片上传到电脑对话框并发送（带预览 + 附带文字 + 自动回车开关）
 struct ImageUploadSheet: View {
     @ObservedObject var model: SunbeamModel
@@ -1049,6 +1072,7 @@ struct ImageUploadSheet: View {
 
     @State private var pickedItem: PhotosPickerItem?
     @State private var selectedImage: UIImage?
+    @State private var loadingImage = false
     @State private var caption = ""
     @State private var autoSend = true
     @State private var hintMessage: String?
@@ -1063,36 +1087,33 @@ struct ImageUploadSheet: View {
                 }
 
                 Section("选择截图或图片") {
-                    HStack(spacing: 10) {
-                        PhotosPicker(selection: $pickedItem, matching: .images) {
-                            HStack {
-                                Spacer()
-                                Label("从相册选择", systemImage: "photo.on.rectangle")
-                                    .font(.subheadline.weight(.medium))
-                                Spacer()
+                    PhotosPicker(selection: $pickedItem, matching: .images, photoLibrary: .shared()) {
+                        HStack {
+                            Label("从相册选择截图 / 图片", systemImage: "photo.on.rectangle")
+                                .foregroundStyle(Station.ink)
+                            Spacer()
+                            if loadingImage {
+                                ProgressView()
+                            } else {
+                                Image(systemName: "chevron.right")
+                                    .font(.caption)
+                                    .foregroundStyle(Station.ink.opacity(0.35))
                             }
-                            .frame(minHeight: 40)
-                            .foregroundStyle(Station.ink)
-                            .background(Color.black.opacity(0.06), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                         }
-                        .buttonStyle(.plain)
-
-                        Button {
-                            readClipboardImage()
-                        } label: {
-                            HStack {
-                                Spacer()
-                                Label("剪贴板截图", systemImage: "doc.on.clipboard")
-                                    .font(.subheadline.weight(.medium))
-                                Spacer()
-                            }
-                            .frame(minHeight: 40)
-                            .foregroundStyle(Station.ink)
-                            .background(Color.black.opacity(0.06), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                        }
-                        .buttonStyle(.plain)
                     }
-                    .listRowInsets(EdgeInsets(top: 10, leading: 14, bottom: 10, trailing: 14))
+
+                    Button {
+                        readClipboardImage()
+                    } label: {
+                        HStack {
+                            Label("读取剪贴板截图", systemImage: "doc.on.clipboard")
+                                .foregroundStyle(Station.ink)
+                            Spacer()
+                            Image(systemName: "chevron.right")
+                                .font(.caption)
+                                .foregroundStyle(Station.ink.opacity(0.35))
+                        }
+                    }
                 }
 
                 if let img = selectedImage {
@@ -1120,7 +1141,7 @@ struct ImageUploadSheet: View {
                                 .padding(8)
                             }
 
-                            Text("像素尺寸：\(Int(img.size.width * img.scale)) × \(Int(img.size.height * img.scale))（发送前自动压缩至 ≤1920px）")
+                            Text("像素尺寸：\(Int(img.size.width * img.scale)) × \(Int(img.size.height * img.scale))（发送前自动烤正方向并压缩至 ≤1920px）")
                                 .font(.caption2)
                                 .foregroundStyle(Station.ink.opacity(0.55))
                         }
@@ -1156,7 +1177,7 @@ struct ImageUploadSheet: View {
                         }
                     }
                     .buttonStyle(StationKey(primary: true))
-                    .disabled(selectedImage == nil || model.isUploadingImage)
+                    .disabled(selectedImage == nil || model.isUploadingImage || loadingImage)
                     .listRowBackground(Color.clear)
                     .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
                 }
@@ -1176,22 +1197,27 @@ struct ImageUploadSheet: View {
         .preferredColorScheme(.light)
         .onAppear {
             autoSend = model.submitEnter
-            if selectedImage == nil, UIPasteboard.general.hasImages {
-                selectedImage = UIPasteboard.general.image
-            }
         }
         .onChange(of: pickedItem) { _, newItem in
             guard let newItem else { return }
             hintMessage = nil
+            loadingImage = true
             Task {
-                if let data = try? await newItem.loadTransferable(type: Data.self),
-                   let img = UIImage(data: data) {
-                    await MainActor.run {
-                        selectedImage = img
-                    }
-                } else {
-                    await MainActor.run {
-                        hintMessage = "无法读取所选图片，请换一张重试"
+                var loaded: UIImage?
+                if let wrapped = try? await newItem.loadTransferable(type: PickedImageTransferable.self) {
+                    loaded = wrapped.image
+                } else if let data = try? await newItem.loadTransferable(type: Data.self),
+                          let img = UIImage(data: data) {
+                    loaded = img
+                }
+                await MainActor.run {
+                    loadingImage = false
+                    pickedItem = nil
+                    if let loaded {
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        selectedImage = loaded
+                    } else {
+                        hintMessage = "无法读取所选图片（可能是 iCloud 未下载原图或格式不支持），请重试"
                     }
                 }
             }

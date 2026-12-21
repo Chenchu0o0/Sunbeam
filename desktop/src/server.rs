@@ -213,12 +213,30 @@ struct CaptureConfig {
 async fn handle_ws(socket: WebSocket, state: AppState) {
     let (mut ws_tx, mut ws_rx) = socket.split();
     let (out_tx, mut out_rx) = mpsc::channel::<Message>(128);
+    let (video_tx, mut video_rx) = watch::channel::<Option<Vec<u8>>>(None);
 
-    // 独立写入任务
+    // 独立写入任务：控制/PTY 消息优先，视频帧采用最新帧覆盖（零积压低延迟）
     let writer = tokio::spawn(async move {
-        while let Some(msg) = out_rx.recv().await {
-            if ws_tx.send(msg).await.is_err() {
-                break;
+        loop {
+            tokio::select! {
+                biased;
+                maybe_msg = out_rx.recv() => {
+                    let Some(msg) = maybe_msg else { break; };
+                    if ws_tx.send(msg).await.is_err() {
+                        break;
+                    }
+                }
+                changed = video_rx.changed() => {
+                    if changed.is_err() {
+                        break;
+                    }
+                    let maybe_frame = video_rx.borrow_and_update().clone();
+                    if let Some(bin) = maybe_frame {
+                        if ws_tx.send(Message::Binary(bin)).await.is_err() {
+                            break;
+                        }
+                    }
+                }
             }
         }
     });
@@ -233,53 +251,55 @@ async fn handle_ws(socket: WebSocket, state: AppState) {
     let mut last_capture_revision: u64 = 0;
     let last_uipi_warn: Arc<Mutex<Option<std::time::Instant>>> = Arc::new(Mutex::new(None));
 
-    // 后台画面采集任务（仅在 authed && capture_cfg Some && !paused 时推帧）
+    // 后台画面采集任务（精准帧间隔补偿 + 单次阻塞任务内完成缩放/指纹/SIMD编码）
     let cap_cfg_task = capture_cfg.clone();
     let out_tx_cap = out_tx.clone();
+    let video_tx_cap = video_tx.clone();
     let paused_cap = state.paused.clone();
     let capture_task = tokio::spawn(async move {
         let mut cursor_tick = 0u32;
         loop {
+            let tick_start = std::time::Instant::now();
             let current = cap_cfg_task.lock().unwrap().clone();
             let Some(cfg) = current else {
-                tokio::time::sleep(Duration::from_millis(80)).await;
+                tokio::time::sleep(Duration::from_millis(60)).await;
                 continue;
             };
             if paused_cap.load(Ordering::Relaxed) {
                 tokio::time::sleep(Duration::from_millis(200)).await;
                 continue;
             }
-            let frame_interval = Duration::from_millis((1000 / cfg.quality.fps().max(1)).max(33));
+            let frame_interval = Duration::from_millis((1000 / cfg.quality.fps().max(1)).max(16));
             let target = cfg.target.clone();
             let quality = cfg.quality;
+            let force_push = cfg.revision != last_capture_revision;
+            if force_push {
+                last_capture_revision = cfg.revision;
+                last_frame_hash = 0;
+            }
+            let prev_hash = last_frame_hash;
 
             let capture_res = tokio::task::spawn_blocking(move || {
-                let (bgra, w, h) = capture_target_bgra(&target)?;
+                let (bgra, w, h) = capture_target_bgra(&target, quality.max_width())?;
                 let hash = frame_fingerprint(&bgra);
                 let cursor = current_cursor_normalized(Some(&target));
-                Some((bgra, w, h, hash, cursor))
+                let jpeg = if hash != prev_hash {
+                    encode_bgra_to_jpeg(&bgra, w, h, quality)
+                } else {
+                    None
+                };
+                Some((hash, jpeg, cursor))
             })
             .await
             .ok()
             .flatten();
 
-            if let Some((bgra, w, h, hash, cursor)) = capture_res {
-                let force_push = cfg.revision != last_capture_revision;
-                if force_push {
-                    last_capture_revision = cfg.revision;
-                    last_frame_hash = 0;
-                }
+            if let Some((hash, jpeg_opt, cursor)) = capture_res {
                 if hash != last_frame_hash {
                     last_frame_hash = hash;
-                    let encoded = tokio::task::spawn_blocking(move || {
-                        encode_bgra_to_jpeg(&bgra, w, h, quality)
-                    })
-                    .await
-                    .ok()
-                    .flatten();
-                    if let Some(jpeg) = encoded {
+                    if let Some(jpeg) = jpeg_opt {
                         let bin = encode_binary_frame(BIN_FRAME_VIDEO, 0, &jpeg);
-                        let _ = out_tx_cap.try_send(Message::Binary(bin));
+                        let _ = video_tx_cap.send(Some(bin));
                     }
                 }
                 cursor_tick = cursor_tick.wrapping_add(1);
@@ -289,7 +309,10 @@ async fn handle_ws(socket: WebSocket, state: AppState) {
                     }
                 }
             }
-            tokio::time::sleep(frame_interval).await;
+            let elapsed = tick_start.elapsed();
+            if elapsed < frame_interval {
+                tokio::time::sleep(frame_interval - elapsed).await;
+            }
         }
     });
 
@@ -409,6 +432,7 @@ async fn handle_ws(socket: WebSocket, state: AppState) {
                                     lan_ips: addrs.lan_ips,
                                     tailscale_ip: addrs.tailscale_ip,
                                     elevated: is_process_elevated(),
+                                    curtain_enabled: state.curtain.is_enabled(),
                                 }).await;
                                 let windows = tokio::task::spawn_blocking(list_windows).await.unwrap_or_default();
                                 send_json(&out_tx, &ServerMessage::WindowListResult { windows }).await;
@@ -520,6 +544,7 @@ async fn handle_ws(socket: WebSocket, state: AppState) {
                                     paused: state.paused.load(Ordering::Relaxed),
                                     elevated: is_process_elevated(),
                                     paired_count,
+                                    curtain_enabled: state.curtain.is_enabled(),
                                 }).await;
                             }
                             ClientMessage::PowerLock => {
@@ -577,7 +602,17 @@ async fn handle_ws(socket: WebSocket, state: AppState) {
                             }
                             ClientMessage::CurtainSet { enabled } => {
                                 state.curtain.set_enabled(enabled);
-                                tracing::info!("隐私幕布已{}", if enabled { "开启" } else { "关闭" });
+                                tokio::time::sleep(Duration::from_millis(50)).await;
+                                let actual = state.curtain.is_enabled();
+                                tracing::info!("隐私幕布实际状态: {}", if actual { "开启" } else { "关闭" });
+                                let paired_count = state.config.lock().unwrap().paired_devices.len();
+                                send_json(&out_tx, &ServerMessage::HostStatus {
+                                    keep_awake: state.power.is_enabled(),
+                                    paused: state.paused.load(Ordering::Relaxed),
+                                    elevated: is_process_elevated(),
+                                    paired_count,
+                                    curtain_enabled: actual,
+                                }).await;
                             }
                             ClientMessage::NotifyConfig { bark_url, ntfy_url, idle_secs } => {
                                 {
@@ -614,9 +649,14 @@ async fn handle_ws(socket: WebSocket, state: AppState) {
     }
 
     if authed {
-        state.active_clients.fetch_sub(1, Ordering::Relaxed);
+        let prev = state.active_clients.fetch_sub(1, Ordering::Relaxed);
+        if prev <= 1 && state.curtain.is_enabled() {
+            state.curtain.set_enabled(false);
+            tracing::info!("所有客户端已断开，自动关闭隐私幕布以防黑屏");
+        }
     }
     capture_task.abort();
+    drop(video_tx);
     drop(out_tx);
     let _ = writer.await;
 }

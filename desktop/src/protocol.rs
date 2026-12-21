@@ -60,30 +60,34 @@ pub enum QualityPreset {
     #[default]
     Balanced,
     Sharp,
+    Ultra,
 }
 
 impl QualityPreset {
     pub fn max_width(self) -> u32 {
         match self {
-            QualityPreset::Eco => 960,
-            QualityPreset::Balanced => 1280,
-            QualityPreset::Sharp => 1440,
+            QualityPreset::Eco => 1280,
+            QualityPreset::Balanced => 1600,
+            QualityPreset::Sharp => 1920,
+            QualityPreset::Ultra => 2560,
         }
     }
 
     pub fn fps(self) -> u64 {
         match self {
-            QualityPreset::Eco => 12,
-            QualityPreset::Balanced => 20,
-            QualityPreset::Sharp => 24,
+            QualityPreset::Eco => 20,
+            QualityPreset::Balanced => 30,
+            QualityPreset::Sharp => 35,
+            QualityPreset::Ultra => 30,
         }
     }
 
     pub fn jpeg_quality(self) -> u8 {
         match self {
-            QualityPreset::Eco => 60,
-            QualityPreset::Balanced => 75,
-            QualityPreset::Sharp => 85,
+            QualityPreset::Eco => 70,
+            QualityPreset::Balanced => 82,
+            QualityPreset::Sharp => 88,
+            QualityPreset::Ultra => 90,
         }
     }
 }
@@ -222,6 +226,8 @@ pub enum ServerMessage {
         tailscale_ip: Option<String>,
         #[serde(default)]
         elevated: bool,
+        #[serde(default)]
+        curtain_enabled: bool,
     },
     #[serde(rename = "auth.error")]
     AuthError {
@@ -254,6 +260,8 @@ pub enum ServerMessage {
         paused: bool,
         elevated: bool,
         paired_count: usize,
+        #[serde(default)]
+        curtain_enabled: bool,
     },
     #[serde(rename = "notify.result")]
     NotifyResult {

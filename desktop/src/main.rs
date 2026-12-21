@@ -233,7 +233,7 @@ async fn main() {
     println!("  管理员权限: {}", if is_process_elevated() { "是（可遥控提权窗口）" } else { "否（仅可遥控普通权限窗口）" });
     println!("  证书指纹 : {fingerprint}");
     println!("  配对 PIN : {pin}（10 分钟内有效，可随时按 r 刷新）");
-    println!("  快捷键   : q 重新打开浏览器二维码 | p 暂停/恢复 | r 刷新PIN并更新二维码 | x 吊销设备");
+    println!("  快捷键   : q 重新打开浏览器二维码 | p 暂停/恢复 | c 切换幕布 | r 刷新PIN并更新二维码 | x 吊销设备");
     println!("============================================================");
     if !cli.no_browser {
         open_pair_qr_in_browser(&host_id, &host_name, &all_ips, port, &pin, &fingerprint);
@@ -264,6 +264,11 @@ async fn main() {
                     let next = !prev;
                     cmd_state.paused.store(next, Ordering::Relaxed);
                     println!("[Sunbeam] 远程操控已{}", if next { "暂停" } else { "恢复" });
+                }
+                "c" => {
+                    let next = !cmd_state.curtain.is_enabled();
+                    cmd_state.curtain.set_enabled(next);
+                    println!("[Sunbeam] 隐私幕布已{}", if next { "开启" } else { "关闭" });
                 }
                 "r" => {
                     let mut p = cmd_state.pairing.lock().unwrap();

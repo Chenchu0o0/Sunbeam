@@ -4,6 +4,7 @@ enum VideoQuality: String, Codable, CaseIterable, Identifiable {
     case eco
     case balanced
     case sharp
+    case ultra
 
     var id: String { rawValue }
     var label: String {
@@ -11,13 +12,15 @@ enum VideoQuality: String, Codable, CaseIterable, Identifiable {
         case .eco: return "省流"
         case .balanced: return "均衡"
         case .sharp: return "清晰"
+        case .ultra: return "原画"
         }
     }
     var subtitle: String {
         switch self {
-        case .eco: return "960px · 12fps"
-        case .balanced: return "1280px · 20fps"
-        case .sharp: return "1440px · 24fps"
+        case .eco: return "1280px · 20fps"
+        case .balanced: return "1600px · 30fps"
+        case .sharp: return "1920px · 35fps"
+        case .ultra: return "2560px · 30fps"
         }
     }
 }

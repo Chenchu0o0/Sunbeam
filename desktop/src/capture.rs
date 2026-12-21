@@ -7,7 +7,11 @@ fn is_ignored_system_window(title: &str, process_name: &str) -> bool {
     let t = title.trim();
     if matches!(
         t,
-        "" | "Program Manager" | "Settings" | "Windows 输入体验" | "NVIDIA GeForce Overlay"
+        "" | "Program Manager"
+            | "Settings"
+            | "Windows 输入体验"
+            | "NVIDIA GeForce Overlay"
+            | "Sunbeam Privacy Curtain"
     ) {
         return true;
     }
@@ -45,39 +49,32 @@ pub fn frame_fingerprint(bgra_bytes: &[u8]) -> u64 {
     hasher.finish()
 }
 
-/// 将 BGRA 原始像素缩放并编码为 JPEG
+/// 直接使用 SIMD 加速的 jpeg-encoder 编码 BGRA 像素（零 RGB 拷贝）
 pub fn encode_bgra_to_jpeg(
     bgra: &[u8],
     width: u32,
     height: u32,
     quality: QualityPreset,
 ) -> Option<Vec<u8>> {
-    if width == 0 || height == 0 || bgra.len() < (width * height * 4) as usize {
+    if width == 0
+        || height == 0
+        || width > u16::MAX as u32
+        || height > u16::MAX as u32
+    {
         return None;
     }
-    let mut rgb = Vec::with_capacity((width * height * 3) as usize);
-    for px in bgra.chunks_exact(4).take((width * height) as usize) {
-        rgb.push(px[2]); // R
-        rgb.push(px[1]); // G
-        rgb.push(px[0]); // B
+    let expected = (width as usize).checked_mul(height as usize)?.checked_mul(4)?;
+    if bgra.len() < expected {
+        return None;
     }
-    let img = image::RgbImage::from_raw(width, height, rgb)?;
-    let max_w = quality.max_width();
-    let resized = if width > max_w {
-        let target_h = ((height as f64) * (max_w as f64 / width as f64)).round().max(1.0) as u32;
-        image::imageops::resize(&img, max_w, target_h, image::imageops::FilterType::Triangle)
-    } else {
-        img
-    };
-
-    let mut out = Vec::new();
-    let mut encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, quality.jpeg_quality());
+    let mut out = Vec::with_capacity(expected / 12);
+    let encoder = jpeg_encoder::Encoder::new(&mut out, quality.jpeg_quality());
     encoder
         .encode(
-            resized.as_raw(),
-            resized.width(),
-            resized.height(),
-            image::ExtendedColorType::Rgb8,
+            &bgra[..expected],
+            width as u16,
+            height as u16,
+            jpeg_encoder::ColorType::Bgra,
         )
         .ok()?;
     Some(out)
@@ -93,8 +90,8 @@ mod win_impl {
     use windows::Win32::Foundation::{BOOL, CloseHandle, HWND, LPARAM, RECT};
     use windows::Win32::Graphics::Gdi::{
         BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetDC,
-        GetDIBits, ReleaseDC, SelectObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS,
-        SRCCOPY,
+        GetDIBits, ReleaseDC, SelectObject, SetBrushOrgEx, SetStretchBltMode, StretchBlt,
+        BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, HALFTONE, SRCCOPY,
     };
     use windows::Win32::Storage::Xps::{PrintWindow, PRINT_WINDOW_FLAGS};
     use windows::Win32::System::Threading::{
@@ -196,32 +193,64 @@ mod win_impl {
         windows
     }
 
-    pub fn capture_target_bgra(target: &str) -> Option<(Vec<u8>, u32, u32)> {
+    fn scaled_dims(src_w: i32, src_h: i32, max_width: u32) -> (i32, i32) {
+        if max_width > 0 && src_w > 0 && src_h > 0 && (src_w as u32) > max_width {
+            let dst_w = max_width as i32;
+            let dst_h = ((src_h as f64) * (dst_w as f64 / src_w as f64))
+                .round()
+                .max(1.0) as i32;
+            (dst_w, dst_h)
+        } else {
+            (src_w, src_h)
+        }
+    }
+
+    pub fn capture_target_bgra(target: &str, max_width: u32) -> Option<(Vec<u8>, u32, u32)> {
         if target == TARGET_PRIMARY_DESKTOP {
-            return capture_primary_desktop();
+            return capture_primary_desktop(max_width);
         }
         let raw = target.parse::<isize>().ok()?;
         let hwnd = HWND(raw as *mut _);
-        capture_window_bgra(hwnd)
+        capture_window_bgra(hwnd, max_width)
     }
 
-    fn capture_primary_desktop() -> Option<(Vec<u8>, u32, u32)> {
+    fn capture_primary_desktop(max_width: u32) -> Option<(Vec<u8>, u32, u32)> {
         unsafe {
-            let width = GetSystemMetrics(SM_CXSCREEN);
-            let height = GetSystemMetrics(SM_CYSCREEN);
-            if width <= 0 || height <= 0 {
+            let src_w = GetSystemMetrics(SM_CXSCREEN);
+            let src_h = GetSystemMetrics(SM_CYSCREEN);
+            if src_w <= 0 || src_h <= 0 {
                 return None;
             }
+            let (dst_w, dst_h) = scaled_dims(src_w, src_h, max_width);
             let hdc_screen = GetDC(HWND::default());
             if hdc_screen.0.is_null() {
                 return None;
             }
             let hdc_mem = CreateCompatibleDC(hdc_screen);
-            let hbm = CreateCompatibleBitmap(hdc_screen, width, height);
+            let hbm = CreateCompatibleBitmap(hdc_screen, dst_w, dst_h);
             let old = SelectObject(hdc_mem, hbm);
-            let ok = BitBlt(hdc_mem, 0, 0, width, height, hdc_screen, 0, 0, SRCCOPY).is_ok();
+            let ok = if dst_w != src_w || dst_h != src_h {
+                SetStretchBltMode(hdc_mem, HALFTONE);
+                let _ = SetBrushOrgEx(hdc_mem, 0, 0, None);
+                StretchBlt(
+                    hdc_mem,
+                    0,
+                    0,
+                    dst_w,
+                    dst_h,
+                    hdc_screen,
+                    0,
+                    0,
+                    src_w,
+                    src_h,
+                    SRCCOPY,
+                )
+                .as_bool()
+            } else {
+                BitBlt(hdc_mem, 0, 0, src_w, src_h, hdc_screen, 0, 0, SRCCOPY).is_ok()
+            };
             let result = if ok {
-                read_dib_bgra(hdc_mem, hbm, width, height)
+                read_dib_bgra(hdc_mem, hbm, dst_w, dst_h)
             } else {
                 None
             };
@@ -233,35 +262,66 @@ mod win_impl {
         }
     }
 
-    fn capture_window_bgra(hwnd: HWND) -> Option<(Vec<u8>, u32, u32)> {
+    fn capture_window_bgra(hwnd: HWND, max_width: u32) -> Option<(Vec<u8>, u32, u32)> {
         unsafe {
             if !IsWindow(hwnd).as_bool() || IsIconic(hwnd).as_bool() {
                 return None;
             }
             let mut rect = RECT::default();
             GetWindowRect(hwnd, &mut rect).ok()?;
-            let width = rect.right - rect.left;
-            let height = rect.bottom - rect.top;
-            if width <= 0 || height <= 0 {
+            let src_w = rect.right - rect.left;
+            let src_h = rect.bottom - rect.top;
+            if src_w <= 0 || src_h <= 0 {
                 return None;
             }
             let hdc_win = GetDC(hwnd);
             if hdc_win.0.is_null() {
                 return None;
             }
-            let hdc_mem = CreateCompatibleDC(hdc_win);
-            let hbm = CreateCompatibleBitmap(hdc_win, width, height);
-            let old = SelectObject(hdc_mem, hbm);
-            let ok = PrintWindow(hwnd, hdc_mem, PRINT_WINDOW_FLAGS(PW_RENDERFULLCONTENT)).as_bool()
-                || BitBlt(hdc_mem, 0, 0, width, height, hdc_win, 0, 0, SRCCOPY).is_ok();
-            let result = if ok {
-                read_dib_bgra(hdc_mem, hbm, width, height)
-            } else {
+            let hdc_src = CreateCompatibleDC(hdc_win);
+            let hbm_src = CreateCompatibleBitmap(hdc_win, src_w, src_h);
+            let old_src = SelectObject(hdc_src, hbm_src);
+            let ok = PrintWindow(hwnd, hdc_src, PRINT_WINDOW_FLAGS(PW_RENDERFULLCONTENT)).as_bool()
+                || BitBlt(hdc_src, 0, 0, src_w, src_h, hdc_win, 0, 0, SRCCOPY).is_ok();
+
+            let (dst_w, dst_h) = scaled_dims(src_w, src_h, max_width);
+            let result = if !ok {
                 None
+            } else if dst_w != src_w || dst_h != src_h {
+                let hdc_dst = CreateCompatibleDC(hdc_win);
+                let hbm_dst = CreateCompatibleBitmap(hdc_win, dst_w, dst_h);
+                let old_dst = SelectObject(hdc_dst, hbm_dst);
+                SetStretchBltMode(hdc_dst, HALFTONE);
+                let _ = SetBrushOrgEx(hdc_dst, 0, 0, None);
+                let stretched = StretchBlt(
+                    hdc_dst,
+                    0,
+                    0,
+                    dst_w,
+                    dst_h,
+                    hdc_src,
+                    0,
+                    0,
+                    src_w,
+                    src_h,
+                    SRCCOPY,
+                )
+                .as_bool();
+                let res = if stretched {
+                    read_dib_bgra(hdc_dst, hbm_dst, dst_w, dst_h)
+                } else {
+                    None
+                };
+                SelectObject(hdc_dst, old_dst);
+                let _ = DeleteObject(hbm_dst);
+                let _ = DeleteDC(hdc_dst);
+                res
+            } else {
+                read_dib_bgra(hdc_src, hbm_src, src_w, src_h)
             };
-            SelectObject(hdc_mem, old);
-            let _ = DeleteObject(hbm);
-            let _ = DeleteDC(hdc_mem);
+            SelectObject(hdc_src, old_src);
+            let _ = DeleteObject(hbm_src);
+            let _ = DeleteDC(hdc_src);
             ReleaseDC(hwnd, hdc_win);
             result
         }
@@ -318,7 +378,7 @@ pub fn list_windows() -> Vec<WindowInfo> {
 }
 
 #[cfg(not(windows))]
-pub fn capture_target_bgra(_target: &str) -> Option<(Vec<u8>, u32, u32)> {
+pub fn capture_target_bgra(_target: &str, _max_width: u32) -> Option<(Vec<u8>, u32, u32)> {
     None
 }
 
@@ -349,6 +409,7 @@ mod tests {
         assert!(is_ignored_system_window("任意标题", "textinputhost.exe"));
         assert!(is_ignored_system_window("设置", "ApplicationFrameHost.exe"));
         assert!(is_ignored_system_window("Program Manager", "explorer.exe"));
+        assert!(is_ignored_system_window("Sunbeam Privacy Curtain", "sunbeam-host.exe"));
         assert!(!is_ignored_system_window("Sunbeam", "Antigravity.exe"));
         assert!(!is_ignored_system_window("main.rs - Sunbeam", "Code.exe"));
         assert!(!is_ignored_system_window("计算器", "ApplicationFrameHost.exe"));
