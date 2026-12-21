@@ -1,0 +1,155 @@
+{
+  "identifier" : "F4C3A9B2",
+  "nonRenewingSubscriptions" : [
+
+  ],
+  "products" : [
+
+  ],
+  "settings" : {
+    "_failTransactionsEnabled" : false,
+    "_locale" : "zh_CN",
+    "_storefront" : "CHN",
+    "_storeKitErrors" : [
+      {
+        "current" : null,
+        "enabled" : false,
+        "name" : "Load Products"
+      },
+      {
+        "current" : null,
+        "enabled" : false,
+        "name" : "Purchase"
+      },
+      {
+        "current" : null,
+        "enabled" : false,
+        "name" : "Verification"
+      },
+      {
+        "current" : null,
+        "enabled" : false,
+        "name" : "App Store Sync"
+      },
+      {
+        "current" : null,
+        "enabled" : false,
+        "name" : "Subscription Status"
+      },
+      {
+        "current" : null,
+        "enabled" : false,
+        "name" : "App Transaction"
+      },
+      {
+        "current" : null,
+        "enabled" : false,
+        "name" : "Manage Subscriptions Sheet"
+      },
+      {
+        "current" : null,
+        "enabled" : false,
+        "name" : "Refund Request Sheet"
+      },
+      {
+        "current" : null,
+        "enabled" : false,
+        "name" : "Offer Code Redeem Sheet"
+      }
+    ]
+  },
+  "subscriptionGroups" : [
+    {
+      "id" : "A1E9C401",
+      "localizations" : [
+        {
+          "description" : "解锁隐私幕布、远程锁屏、双向剪贴板同步、快捷宏与 Face ID 应用锁",
+          "displayName" : "Sunbeam Premium",
+          "locale" : "zh_CN"
+        },
+        {
+          "description" : "Unlock privacy curtain, remote lock, clipboard sync, macros and Face ID lock",
+          "displayName" : "Sunbeam Premium",
+          "locale" : "en_US"
+        }
+      ],
+      "name" : "Sunbeam Premium",
+      "subscriptions" : [
+        {
+          "adHocOffers" : [
+
+          ],
+          "codeOffers" : [
+
+          ],
+          "displayPrice" : "12.00",
+          "familyShareable" : false,
+          "groupNumber" : 2,
+          "internalID" : "B2001001",
+          "introductoryOffer" : {
+            "internalID" : "C2001001",
+            "numberOfPeriods" : 1,
+            "paymentMode" : "free",
+            "subscriptionPeriod" : "P1W"
+          },
+          "localizations" : [
+            {
+              "description" : "按月自动续费，可随时取消",
+              "displayName" : "月度订阅",
+              "locale" : "zh_CN"
+            },
+            {
+              "description" : "Auto-renews monthly, cancel anytime",
+              "displayName" : "Monthly Plan",
+              "locale" : "en_US"
+            }
+          ],
+          "productID" : "com.sunbeam.app.premium.monthly",
+          "recurringSubscriptionPeriod" : "P1M",
+          "referenceName" : "Sunbeam Premium Monthly",
+          "subscriptionGroupID" : "A1E9C401",
+          "type" : "RecurringSubscription"
+        },
+        {
+          "adHocOffers" : [
+
+          ],
+          "codeOffers" : [
+
+          ],
+          "displayPrice" : "98.00",
+          "familyShareable" : false,
+          "groupNumber" : 1,
+          "internalID" : "B2001002",
+          "introductoryOffer" : {
+            "internalID" : "C2001002",
+            "numberOfPeriods" : 1,
+            "paymentMode" : "free",
+            "subscriptionPeriod" : "P1W"
+          },
+          "localizations" : [
+            {
+              "description" : "按年自动续费，性价比更高，可随时取消",
+              "displayName" : "年度订阅",
+              "locale" : "zh_CN"
+            },
+            {
+              "description" : "Auto-renews yearly, best value, cancel anytime",
+              "displayName" : "Yearly Plan",
+              "locale" : "en_US"
+            }
+          ],
+          "productID" : "com.sunbeam.app.premium.yearly",
+          "recurringSubscriptionPeriod" : "P1Y",
+          "referenceName" : "Sunbeam Premium Yearly",
+          "subscriptionGroupID" : "A1E9C401",
+          "type" : "RecurringSubscription"
+        }
+      ]
+    }
+  ],
+  "version" : {
+    "major" : 3,
+    "minor" : 0
+  }
+}

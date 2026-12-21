@@ -7,7 +7,7 @@ import '../../theme/sunbeam_colors.dart';
 import '../../utils/haptics.dart';
 import '../common/paper_grid_backdrop.dart';
 
-/// 1:1 复刻 Sharkode 视窗舞台 + 40pt 拖拽把柄 + 下方 `PaperGridBackdrop` / `ManualGlassPad`
+/// Sunbeam 视窗舞台 + 高度拖拽条 + 触控键盘面板
 class DesktopViewport extends StatefulWidget {
   final SunbeamHostClient client;
   final bool manualPadOpen;
@@ -209,7 +209,7 @@ class _DesktopViewportState extends State<DesktopViewport> {
                                     ),
                                   ),
                                 ),
-                              // Sharkode 同款 26x26 白边黑心点击涟漪
+                              // 26x26 点击反馈涟漪
                               if (_tapRipplePos != null)
                                 Positioned(
                                   left: _tapRipplePos!.dx - 13,
@@ -496,7 +496,7 @@ class _GlassCircleButton extends StatelessWidget {
   }
 }
 
-/// 复刻 Sharkode `ManualGlassPad`（圆角 24pt 毛玻璃壳 + 紧凑快捷键 + 圆角 16pt 触摸板）
+/// Sunbeam 触控键盘面板（紧凑快捷键 + 触摸板）
 class _ManualGlassPad extends StatefulWidget {
   final bool dragLocked;
   final void Function(int vk, {List<String> modifiers}) onShortcut;

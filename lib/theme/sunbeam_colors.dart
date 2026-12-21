@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 
 class SunbeamColors {
-  // Sharkode 原版暖纸漆黑核心常量 + iOS 原生语义色
+  // Sunbeam 核心色彩常量与语义色
   static const Color paper = Color(0xFFF8F7F3);
   static const Color ink = Color(0xFF1B1B1B);
   static const Color lacquer = Color(0xFF0A0A0A);
@@ -56,7 +56,7 @@ class SunbeamPalette extends ThemeExtension<SunbeamPalette> {
     required this.isDark,
   });
 
-  /// Sharkode 原版暖纸 + 漆黑主题（默认）
+  /// Sunbeam 默认浅色主题
   static const SunbeamPalette light = SunbeamPalette(
     bgBase: Color(0xFFF8F7F3),
     bgSurface: Color(0xFFFFFFFF),

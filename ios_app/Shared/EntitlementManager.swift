@@ -1,8 +1,8 @@
-import CryptoKit
 import Foundation
 import LocalAuthentication
+import StoreKit
 
-/// Sunbeam Premium 专属增量功能（普通版当前全部功能永久免费保留）
+/// Sunbeam Premium 专属增量功能（基础远程控制永久免费）
 enum PremiumFeature: String, CaseIterable, Identifiable {
     case privacyCurtain
     case clipboardSync
@@ -37,6 +37,40 @@ enum PremiumFeature: String, CaseIterable, Identifiable {
         case .biometricLock: return "faceid"
         }
     }
+}
+
+/// StoreKit 2 自动续费订阅档位定义
+enum SunbeamSubscriptionPlan: String, CaseIterable, Identifiable {
+    case monthly = "com.sunbeam.app.premium.monthly"
+    case yearly = "com.sunbeam.app.premium.yearly"
+
+    var id: String { rawValue }
+
+    static let allProductIDs: [String] = allCases.map(\.rawValue)
+
+    var displayTitle: String {
+        switch self {
+        case .monthly: return "月度订阅"
+        case .yearly: return "年度订阅"
+        }
+    }
+
+    var isRecommended: Bool {
+        self == .yearly
+    }
+
+    var sortOrder: Int {
+        switch self {
+        case .monthly: return 0
+        case .yearly: return 1
+        }
+    }
+}
+
+/// 合规文档链接（上架 App Store 前替换为正式域名）
+enum SunbeamLegal {
+    static let termsURL = URL(string: "https://sunbeam.app/terms")!
+    static let privacyURL = URL(string: "https://sunbeam.app/privacy")!
 }
 
 /// 快捷宏数据模型（支持文本/Prompt 模板与组合键快捷键）
@@ -112,38 +146,57 @@ struct MacroItem: Identifiable, Codable, Equatable {
     ]
 }
 
-enum LicenseActivationResult {
-    case success(String)
-    case failure(String)
+private enum StoreVerificationError: Error {
+    case failedVerification
 }
 
-/// 统一权限管理器：普通版全部基础功能免费；Premium 支持离线 Ed25519 激活码 & 本地体验切换（后续可无缝接 StoreKit 2）
+/// 统一权限管理器：完全基于 Apple 原生 StoreKit 2 自动续费订阅
 @MainActor
 final class EntitlementManager: ObservableObject {
-    @Published var isPremium: Bool = false
-    @Published var licenseLabel: String?
+    @Published private(set) var isPremium: Bool = false
+    @Published private(set) var products: [Product] = []
+    @Published private(set) var activeProductID: String?
+    @Published private(set) var subscriptionStatusText: String?
+    @Published private(set) var expirationDate: Date?
+    @Published private(set) var willAutoRenew: Bool = false
+    @Published private(set) var isLoadingProducts: Bool = false
+    @Published private(set) var isPurchasing: Bool = false
+    @Published var statusMessage: String?
+    @Published var statusIsError: Bool = false
+
     @Published var biometricLockEnabled: Bool = false
     @Published var isAppLocked: Bool = false
     @Published var macros: [MacroItem] = []
 
-    private let premiumKey = "sunbeam.v2.entitlement.premium"
-    private let licenseLabelKey = "sunbeam.v2.entitlement.label"
+    private let legacyLicenseLabelKey = "sunbeam.v2.entitlement.label"
     private let biometricKey = "sunbeam.v2.biometric_lock"
     private let macrosKey = "sunbeam.v2.macros"
 
-    // 离线激活码 Ed25519 公钥（Base64，后续发正式商业码时替换为生产公钥即可）
-    private static let ed25519PublicKeyBase64 = "MCowBQYDK2VwAyEAu7Y8nX3zQ4jK2mP9rS6tV1wX5yZ0aB3cD8eF2gH4iJ0="
+    nonisolated(unsafe) private var updatesTask: Task<Void, Never>?
+
+    private static let dateFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyy-MM-dd"
+        formatter.locale = Locale(identifier: "zh_CN")
+        return formatter
+    }()
 
     init() {
-        loadState()
+        loadLocalPreferences()
+        updatesTask = listenForTransactions()
+        Task { [weak self] in
+            await self?.initializeStore()
+        }
     }
 
-    private func loadState() {
-        if let raw = SunbeamKeychain.read(premiumKey),
-           let s = String(data: raw, encoding: .utf8) {
-            isPremium = (s == "1")
-        }
-        licenseLabel = UserDefaults.standard.string(forKey: licenseLabelKey)
+    deinit {
+        updatesTask?.cancel()
+    }
+
+    private func loadLocalPreferences() {
+        // 清理旧版本遗留的离线授权文案缓存
+        UserDefaults.standard.removeObject(forKey: legacyLicenseLabelKey)
+
         biometricLockEnabled = UserDefaults.standard.bool(forKey: biometricKey)
 
         if let data = UserDefaults.standard.data(forKey: macrosKey),
@@ -155,63 +208,221 @@ final class EntitlementManager: ObservableObject {
         }
     }
 
+    private func initializeStore() async {
+        await loadProducts()
+        await refreshEntitlements()
+    }
+
     func canUse(_ feature: PremiumFeature) -> Bool {
         _ = feature
         return isPremium
     }
 
-    func enableLocalPreview(_ enabled: Bool) {
-        isPremium = enabled
-        let label = enabled ? "本地体验已解锁" : nil
-        licenseLabel = label
-        if let d = (enabled ? "1" : "0").data(using: .utf8) {
-            SunbeamKeychain.write(premiumKey, data: d)
+    // MARK: - StoreKit 2 商品与订阅权益
+
+    func loadProducts() async {
+        guard !isLoadingProducts else { return }
+        isLoadingProducts = true
+        defer { isLoadingProducts = false }
+
+        do {
+            let loaded = try await Product.products(for: SunbeamSubscriptionPlan.allProductIDs)
+            products = loaded.sorted { lhs, rhs in
+                let lo = SunbeamSubscriptionPlan(rawValue: lhs.id)?.sortOrder ?? 99
+                let ro = SunbeamSubscriptionPlan(rawValue: rhs.id)?.sortOrder ?? 99
+                if lo != ro { return lo < ro }
+                return lhs.price < rhs.price
+            }
+            if statusIsError {
+                statusMessage = nil
+                statusIsError = false
+            }
+        } catch {
+            statusMessage = "无法加载订阅方案：\(error.localizedDescription)"
+            statusIsError = true
         }
-        if let label {
-            UserDefaults.standard.set(label, forKey: licenseLabelKey)
+    }
+
+    func refreshEntitlements() async {
+        var bestTransaction: Transaction?
+        let now = Date()
+
+        for await result in Transaction.currentEntitlements {
+            guard let transaction = try? checkVerified(result) else { continue }
+            guard SunbeamSubscriptionPlan.allProductIDs.contains(transaction.productID) else { continue }
+            guard transaction.revocationDate == nil else { continue }
+            if let expiry = transaction.expirationDate, expiry <= now {
+                continue
+            }
+
+            if let current = bestTransaction {
+                let currentExp = current.expirationDate ?? .distantFuture
+                let nextExp = transaction.expirationDate ?? .distantFuture
+                if nextExp > currentExp {
+                    bestTransaction = transaction
+                }
+            } else {
+                bestTransaction = transaction
+            }
+        }
+
+        if let tx = bestTransaction {
+            var autoRenew = false
+            if let product = products.first(where: { $0.id == tx.productID }),
+               let statuses = try? await product.subscription?.status {
+                for state in statuses {
+                    guard case .verified(let renewal) = state.renewalInfo else { continue }
+                    if renewal.currentProductID == tx.productID || state.state == .subscribed || state.state == .inGracePeriod {
+                        autoRenew = renewal.willAutoRenew
+                        break
+                    }
+                }
+            }
+
+            let planName = SunbeamSubscriptionPlan(rawValue: tx.productID)?.displayTitle ?? "Premium 订阅"
+            let statusText: String
+            if let expiry = tx.expirationDate {
+                let dateStr = Self.dateFormatter.string(from: expiry)
+                statusText = autoRenew
+                    ? "\(planName) · 自动续费于 \(dateStr)"
+                    : "\(planName) · 有效期至 \(dateStr)"
+            } else {
+                statusText = "\(planName) · 已生效"
+            }
+
+            isPremium = true
+            activeProductID = tx.productID
+            expirationDate = tx.expirationDate
+            willAutoRenew = autoRenew
+            subscriptionStatusText = statusText
         } else {
-            UserDefaults.standard.removeObject(forKey: licenseLabelKey)
-            biometricLockEnabled = false
-            isAppLocked = false
-            UserDefaults.standard.set(false, forKey: biometricKey)
+            isPremium = false
+            activeProductID = nil
+            expirationDate = nil
+            willAutoRenew = false
+            subscriptionStatusText = nil
+
+            // 订阅过期或撤销时自动关闭 Face ID 应用锁，防止用户被锁在应用外
+            if biometricLockEnabled || isAppLocked {
+                biometricLockEnabled = false
+                isAppLocked = false
+                UserDefaults.standard.set(false, forKey: biometricKey)
+            }
         }
     }
 
-    /// 验证离线 Ed25519 激活码（格式：SBPRO-<base64url_payload>.<base64url_sig>）
-    func activateLicense(_ rawCode: String) -> LicenseActivationResult {
-        let trimmed = rawCode.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard trimmed.hasPrefix("SBPRO-") else {
-            return .failure("激活码格式不正确（应以 SBPRO- 开头）")
-        }
-        let body = String(trimmed.dropFirst("SBPRO-".count))
-        let parts = body.split(separator: ".")
-        guard parts.count == 2,
-              let payloadData = Self.base64URLDecode(String(parts[0])),
-              let sigData = Self.base64URLDecode(String(parts[1])) else {
-            return .failure("激活码内容已损坏，请检查是否复制完整")
-        }
-        guard let spki = Data(base64Encoded: Self.ed25519PublicKeyBase64),
-              spki.count >= 32 else {
-            return .failure("内置公钥配置无效")
-        }
-        let rawKey = spki.suffix(32)
-        guard let pubKey = try? Curve25519.Signing.PublicKey(rawRepresentation: rawKey) else {
-            return .failure("无法初始化验证公钥")
-        }
-        guard pubKey.isValidSignature(sigData, for: payloadData) else {
-            return .failure("激活码签名验证失败")
-        }
+    func purchase(_ product: Product) async -> Bool {
+        guard !isPurchasing else { return false }
+        isPurchasing = true
+        statusMessage = nil
+        statusIsError = false
+        defer { isPurchasing = false }
 
-        let owner = (try? JSONSerialization.jsonObject(with: payloadData) as? [String: Any])?["name"] as? String
-        let label = owner.map { "已激活 · \($0)" } ?? "已激活 · 离线授权"
-        isPremium = true
-        licenseLabel = label
-        if let d = "1".data(using: .utf8) {
-            SunbeamKeychain.write(premiumKey, data: d)
+        do {
+            let result = try await product.purchase()
+            switch result {
+            case .success(let verification):
+                let transaction = try checkVerified(verification)
+                await transaction.finish()
+                await refreshEntitlements()
+                statusMessage = "已成功订阅 Sunbeam Premium"
+                statusIsError = false
+                return true
+            case .userCancelled:
+                return false
+            case .pending:
+                statusMessage = "购买正在等待批准，完成后将自动解锁 Premium"
+                statusIsError = false
+                return false
+            @unknown default:
+                statusMessage = "购买未完成，请稍后重试"
+                statusIsError = true
+                return false
+            }
+        } catch StoreVerificationError.failedVerification {
+            statusMessage = "交易验证失败，请稍后尝试恢复购买"
+            statusIsError = true
+            return false
+        } catch {
+            statusMessage = "订阅失败：\(error.localizedDescription)"
+            statusIsError = true
+            return false
         }
-        UserDefaults.standard.set(label, forKey: licenseLabelKey)
-        return .success("Sunbeam Premium 激活成功")
     }
+
+    func restorePurchases() async {
+        guard !isPurchasing else { return }
+        isPurchasing = true
+        statusMessage = nil
+        statusIsError = false
+        defer { isPurchasing = false }
+
+        do {
+            try await AppStore.sync()
+            await refreshEntitlements()
+            if isPremium {
+                statusMessage = "已恢复 Sunbeam Premium 订阅"
+                statusIsError = false
+            } else {
+                statusMessage = "未找到可恢复的有效订阅"
+                statusIsError = false
+            }
+        } catch {
+            statusMessage = "恢复购买失败：\(error.localizedDescription)"
+            statusIsError = true
+        }
+    }
+
+    func introductoryOfferBadge(for product: Product) -> String? {
+        guard let offer = product.subscription?.introductoryOffer,
+              offer.paymentMode == .freeTrial else {
+            return nil
+        }
+        let value = offer.period.value
+        switch offer.period.unit {
+        case .day: return "首 \(value) 天免费试用"
+        case .week: return "首 \(value * 7) 天免费试用"
+        case .month: return "首 \(value) 个月免费试用"
+        case .year: return "首 \(value) 年免费试用"
+        @unknown default: return "含免费试用"
+        }
+    }
+
+    func periodLabel(for product: Product) -> String {
+        guard let period = product.subscription?.subscriptionPeriod else {
+            return ""
+        }
+        switch period.unit {
+        case .day: return period.value == 1 ? "/ 天" : "/ \(period.value) 天"
+        case .week: return period.value == 1 ? "/ 周" : "/ \(period.value) 周"
+        case .month: return period.value == 1 ? "/ 月" : "/ \(period.value) 个月"
+        case .year: return period.value == 1 ? "/ 年" : "/ \(period.value) 年"
+        @unknown default: return ""
+        }
+    }
+
+    private func listenForTransactions() -> Task<Void, Never> {
+        Task.detached(priority: .background) { [weak self] in
+            for await result in Transaction.updates {
+                guard let self else { break }
+                if case .verified(let transaction) = result {
+                    await transaction.finish()
+                    await self.refreshEntitlements()
+                }
+            }
+        }
+    }
+
+    private func checkVerified<T>(_ result: VerificationResult<T>) throws -> T {
+        switch result {
+        case .verified(let safe):
+            return safe
+        case .unverified:
+            throw StoreVerificationError.failedVerification
+        }
+    }
+
+    // MARK: - Face ID 应用锁
 
     func setBiometricLock(_ enabled: Bool) {
         biometricLockEnabled = enabled
@@ -249,6 +460,8 @@ final class EntitlementManager: ObservableObject {
         }
     }
 
+    // MARK: - 快捷宏持久化
+
     func addMacro(_ item: MacroItem) {
         macros.append(item)
         saveMacros()
@@ -263,15 +476,5 @@ final class EntitlementManager: ObservableObject {
         if let data = try? JSONEncoder().encode(macros) {
             UserDefaults.standard.set(data, forKey: macrosKey)
         }
-    }
-
-    private static func base64URLDecode(_ input: String) -> Data? {
-        var s = input
-            .replacingOccurrences(of: "-", with: "+")
-            .replacingOccurrences(of: "_", with: "/")
-        while s.count % 4 != 0 {
-            s.append("=")
-        }
-        return Data(base64Encoded: s)
     }
 }

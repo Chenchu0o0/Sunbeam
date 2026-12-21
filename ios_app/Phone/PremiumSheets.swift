@@ -1,129 +1,254 @@
+import StoreKit
 import SwiftUI
 
-// MARK: - Premium 小标签徽章
+// MARK: - Premium 极简徽章
 struct ProBadge: View {
     var body: some View {
         Text("PRO")
-            .font(.system(size: 9.5, weight: .bold, design: .rounded))
+            .font(.system(size: 9.5, weight: .semibold, design: .rounded))
+            .tracking(0.3)
             .foregroundStyle(.white)
-            .padding(.horizontal, 5)
+            .padding(.horizontal, 5.5)
             .padding(.vertical, 2)
-            .background(Station.lacquer, in: Capsule())
+            .background(SunbeamTheme.graphite, in: RoundedRectangle(cornerRadius: 4.5, style: .continuous))
     }
 }
 
-// MARK: - Sunbeam Premium 权益与解锁弹窗 PaywallSheet
-struct PaywallSheet: View {
+// MARK: - Sunbeam Premium 订阅弹窗（StoreKit 2）
+struct SubscriptionSheet: View {
     @ObservedObject var entitlement: EntitlementManager
     @Environment(\.dismiss) private var dismiss
 
-    @State private var licenseInput = ""
-    @State private var feedback: String?
-    @State private var feedbackIsError = false
+    @State private var selectedProductID: String = SunbeamSubscriptionPlan.yearly.rawValue
+    @State private var showManageSubscriptions = false
+
+    private var selectedProduct: Product? {
+        if let matched = entitlement.products.first(where: { $0.id == selectedProductID }) {
+            return matched
+        }
+        return entitlement.products.first(where: { $0.id == SunbeamSubscriptionPlan.yearly.rawValue })
+            ?? entitlement.products.first
+    }
 
     var body: some View {
         NavigationStack {
             List {
+                // 顶部品牌简介卡
                 Section {
                     VStack(alignment: .leading, spacing: 10) {
-                        HStack(spacing: 10) {
-                            SunbeamBrandMark(size: 38)
-                            VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 12) {
+                            SunbeamBrandMark(size: 40)
+                            VStack(alignment: .leading, spacing: 3) {
                                 HStack(spacing: 6) {
                                     Text("Sunbeam Premium")
-                                        .font(.title3.weight(.bold))
-                                        .foregroundStyle(Station.ink)
+                                        .font(.title3.weight(.semibold))
+                                        .foregroundStyle(SunbeamTheme.ink)
                                     if entitlement.isPremium {
                                         Image(systemName: "checkmark.seal.fill")
-                                            .foregroundStyle(Station.online)
+                                            .font(.subheadline)
+                                            .foregroundStyle(SunbeamTheme.online)
                                     }
                                 }
-                                Text(entitlement.isPremium ? (entitlement.licenseLabel ?? "已解锁全部进阶能力") : "普通版全部基础功能永久免费")
-                                    .font(.caption)
-                                    .foregroundStyle(Station.ink.opacity(0.6))
+                                Text(
+                                    entitlement.isPremium
+                                        ? (entitlement.subscriptionStatusText ?? "有效订阅中")
+                                        : "基础远程控制永久免费，订阅解锁 4 项进阶能力"
+                                )
+                                .font(.caption)
+                                .foregroundStyle(SunbeamTheme.secondary)
                             }
                         }
-                        Text("在当前完整免费版本之上，Premium 额外提供专为远程效率与隐私设计的 4 项进阶能力。")
-                            .font(.footnote)
-                            .foregroundStyle(Station.ink.opacity(0.72))
                     }
                     .padding(.vertical, 6)
                 }
+                .listRowBackground(SunbeamTheme.surface)
 
-                Section("Premium 专属进阶功能") {
+                // 专属进阶功能清单
+                Section("专属进阶能力") {
                     ForEach(PremiumFeature.allCases) { feature in
                         HStack(alignment: .top, spacing: 12) {
                             Image(systemName: feature.icon)
-                                .font(.system(size: 16, weight: .semibold))
+                                .font(.system(size: 14, weight: .semibold))
                                 .foregroundStyle(.white)
-                                .frame(width: 34, height: 34)
-                                .background(Station.lacquer, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-                            VStack(alignment: .leading, spacing: 3) {
+                                .frame(width: 32, height: 32)
+                                .background(
+                                    SunbeamTheme.graphite,
+                                    in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                )
+                            VStack(alignment: .leading, spacing: 2.5) {
                                 Text(feature.title)
                                     .font(.subheadline.weight(.semibold))
-                                    .foregroundStyle(Station.ink)
+                                    .foregroundStyle(SunbeamTheme.ink)
                                 Text(feature.subtitle)
                                     .font(.caption)
-                                    .foregroundStyle(Station.ink.opacity(0.58))
+                                    .foregroundStyle(SunbeamTheme.secondary)
                             }
                         }
                         .padding(.vertical, 3)
                     }
                 }
+                .listRowBackground(SunbeamTheme.surface)
 
-                Section("离线激活码") {
-                    TextField("粘贴 SBPRO-... 激活码", text: $licenseInput)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .font(.system(.footnote, design: .monospaced))
+                // 订阅方案 / 管理状态
+                if entitlement.isPremium {
+                    Section("当前订阅") {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(entitlement.subscriptionStatusText ?? "Sunbeam Premium 已生效")
+                                .font(.subheadline.weight(.medium))
+                                .foregroundStyle(SunbeamTheme.ink)
+                            if entitlement.expirationDate != nil {
+                                Text(entitlement.willAutoRenew ? "将在到期前自动续费，可在系统设置中随时取消。" : "自动续费已关闭，到期前仍可完整使用全部权益。")
+                                    .font(.caption)
+                                    .foregroundStyle(SunbeamTheme.secondary)
+                            }
+                        }
+                        .padding(.vertical, 2)
+                    }
+                    .listRowBackground(SunbeamTheme.surface)
 
-                    Button("验证并激活") {
-                        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                        switch entitlement.activateLicense(licenseInput) {
-                        case .success(let msg):
-                            feedback = msg
-                            feedbackIsError = false
-                            licenseInput = ""
-                        case .failure(let err):
-                            feedback = err
-                            feedbackIsError = true
+                    Section {
+                        Button {
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            showManageSubscriptions = true
+                        } label: {
+                            HStack {
+                                Spacer()
+                                Text("管理订阅")
+                                    .font(.headline)
+                                Spacer()
+                            }
+                        }
+                        .buttonStyle(SunbeamButtonStyle(primary: true))
+                        .listRowBackground(Color.clear)
+                        .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 4, trailing: 0))
+
+                        Button {
+                            Task { await entitlement.restorePurchases() }
+                        } label: {
+                            HStack {
+                                Spacer()
+                                Text("恢复购买")
+                                    .font(.footnote.weight(.medium))
+                                    .foregroundStyle(SunbeamTheme.secondary)
+                                Spacer()
+                            }
+                        }
+                        .disabled(entitlement.isPurchasing)
+                        .listRowBackground(Color.clear)
+                        .listRowInsets(EdgeInsets(top: 2, leading: 0, bottom: 6, trailing: 0))
+                    }
+                } else {
+                    Section("选择订阅方案") {
+                        if entitlement.isLoadingProducts && entitlement.products.isEmpty {
+                            HStack(spacing: 10) {
+                                ProgressView()
+                                Text("正在加载订阅方案…")
+                                    .font(.subheadline)
+                                    .foregroundStyle(SunbeamTheme.secondary)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .center)
+                            .padding(.vertical, 14)
+                            .listRowBackground(SunbeamTheme.surface)
+                        } else if entitlement.products.isEmpty {
+                            VStack(spacing: 10) {
+                                Text("暂未获取到可用订阅方案")
+                                    .font(.subheadline.weight(.medium))
+                                    .foregroundStyle(SunbeamTheme.ink)
+                                Text("请确认网络连接正常，或在 Xcode 中启用 Sunbeam.storekit 本地配置进行测试。")
+                                    .font(.caption)
+                                    .foregroundStyle(SunbeamTheme.secondary)
+                                    .multilineTextAlignment(.center)
+                                Button("重新加载方案") {
+                                    Task { await entitlement.loadProducts() }
+                                }
+                                .buttonStyle(SunbeamButtonStyle(primary: false, compact: true))
+                            }
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 12)
+                            .listRowBackground(SunbeamTheme.surface)
+                        } else {
+                            VStack(spacing: 10) {
+                                ForEach(entitlement.products, id: \.id) { product in
+                                    planCard(for: product)
+                                }
+                            }
+                            .listRowBackground(Color.clear)
+                            .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
                         }
                     }
-                    .foregroundStyle(Station.ink)
-                    .disabled(licenseInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
 
-                    if let feedback {
-                        Text(feedback)
-                            .font(.caption)
-                            .foregroundStyle(feedbackIsError ? Station.danger : Station.online)
+                    if let msg = entitlement.statusMessage {
+                        Section {
+                            Text(msg)
+                                .font(.caption)
+                                .foregroundStyle(entitlement.statusIsError ? SunbeamTheme.danger : SunbeamTheme.online)
+                                .frame(maxWidth: .infinity, alignment: .center)
+                        }
+                        .listRowBackground(Color.clear)
+                        .listRowInsets(EdgeInsets(top: 0, leading: 8, bottom: 0, trailing: 8))
                     }
-                }
 
-                Section {
-                    Button {
-                        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                        entitlement.enableLocalPreview(!entitlement.isPremium)
-                        if entitlement.isPremium {
-                            dismiss()
+                    Section {
+                        Button {
+                            guard let product = selectedProduct else { return }
+                            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                            Task {
+                                let success = await entitlement.purchase(product)
+                                if success {
+                                    dismiss()
+                                }
+                            }
+                        } label: {
+                            HStack(spacing: 8) {
+                                Spacer()
+                                if entitlement.isPurchasing {
+                                    ProgressView().tint(.white)
+                                } else {
+                                    Text(subscribeButtonTitle)
+                                        .font(.headline)
+                                }
+                                Spacer()
+                            }
                         }
-                    } label: {
-                        HStack {
-                            Spacer()
-                            Text(entitlement.isPremium ? "切换回普通版（关闭体验）" : "开启 Premium 体验（当前自签版）")
-                                .font(.headline)
-                            Spacer()
+                        .buttonStyle(SunbeamButtonStyle(primary: true))
+                        .disabled(selectedProduct == nil || entitlement.isPurchasing)
+                        .listRowBackground(Color.clear)
+                        .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
+
+                        Button {
+                            Task { await entitlement.restorePurchases() }
+                        } label: {
+                            HStack {
+                                Spacer()
+                                Text("恢复购买")
+                                    .font(.footnote.weight(.medium))
+                                    .foregroundStyle(SunbeamTheme.secondary)
+                                Spacer()
+                            }
                         }
+                        .disabled(entitlement.isPurchasing)
+                        .listRowBackground(Color.clear)
+                        .listRowInsets(EdgeInsets(top: 2, leading: 0, bottom: 4, trailing: 0))
+                    } footer: {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("确认购买后将通过你的 Apple ID 账户扣款。订阅将在当前周期结束前 24 小时内自动续费，除非你在当前周期结束至少 24 小时前取消。可随时前往「系统设置 → Apple 账户 → 订阅」管理或取消。")
+                                .font(.caption2)
+                                .foregroundStyle(SunbeamTheme.secondary)
+
+                            HStack(spacing: 14) {
+                                Link("使用条款", destination: SunbeamLegal.termsURL)
+                                Text("·").foregroundStyle(SunbeamTheme.secondary.opacity(0.6))
+                                Link("隐私政策", destination: SunbeamLegal.privacyURL)
+                            }
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(SunbeamTheme.ink.opacity(0.75))
+                        }
+                        .padding(.top, 4)
                     }
-                    .buttonStyle(StationKey(primary: !entitlement.isPremium))
-                    .listRowBackground(Color.clear)
-                    .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
-                } footer: {
-                    Text("当前为无内购自签版本，可随时在「普通版」与「Premium」之间自由切换体验。未来上架 App Store 后将无缝接入 StoreKit 2。")
                 }
             }
             .scrollContentBackground(.hidden)
-            .background(Station.paper)
-            .scrollDismissesKeyboard(.interactively)
+            .background(SunbeamTheme.canvas)
             .navigationTitle("Premium")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -132,11 +257,117 @@ struct PaywallSheet: View {
                         UISelectionFeedbackGenerator().selectionChanged()
                         dismiss()
                     }
-                    .foregroundStyle(Station.ink)
+                    .foregroundStyle(SunbeamTheme.ink)
                 }
             }
         }
         .preferredColorScheme(.light)
+        .manageSubscriptionsSheet(isPresented: $showManageSubscriptions)
+        .task {
+            if entitlement.products.isEmpty {
+                await entitlement.loadProducts()
+            }
+            syncDefaultSelection()
+        }
+        .onChange(of: entitlement.products.map(\.id)) {
+            syncDefaultSelection()
+        }
+    }
+
+    private var subscribeButtonTitle: String {
+        guard let product = selectedProduct else { return "立即订阅" }
+        if entitlement.introductoryOfferBadge(for: product) != nil {
+            return "开始免费试用"
+        }
+        return "立即订阅 · \(product.displayPrice)\(entitlement.periodLabel(for: product))"
+    }
+
+    private func syncDefaultSelection() {
+        guard !entitlement.products.isEmpty else { return }
+        if entitlement.products.contains(where: { $0.id == selectedProductID }) {
+            return
+        }
+        selectedProductID = entitlement.products.first(where: { $0.id == SunbeamSubscriptionPlan.yearly.rawValue })?.id
+            ?? entitlement.products[0].id
+    }
+
+    private func planCard(for product: Product) -> some View {
+        let plan = SunbeamSubscriptionPlan(rawValue: product.id)
+        let isSelected = selectedProduct?.id == product.id
+        let trialBadge = entitlement.introductoryOfferBadge(for: product)
+        let savingHint = plan == .yearly ? annualSavingHint : nil
+
+        return Button {
+            UISelectionFeedbackGenerator().selectionChanged()
+            selectedProductID = product.id
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                    .font(.system(size: 19, weight: .medium))
+                    .foregroundStyle(isSelected ? SunbeamTheme.ink : SunbeamTheme.secondary.opacity(0.45))
+
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 6) {
+                        Text(plan?.displayTitle ?? product.displayName)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(SunbeamTheme.ink)
+                        if plan?.isRecommended == true {
+                            Text("推荐")
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(SunbeamTheme.graphite, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                        }
+                    }
+
+                    if let trialBadge {
+                        Text(trialBadge)
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(SunbeamTheme.online)
+                    } else if let savingHint {
+                        Text(savingHint)
+                            .font(.caption2)
+                            .foregroundStyle(SunbeamTheme.secondary)
+                    } else {
+                        Text("按周期自动续费，可随时取消")
+                            .font(.caption2)
+                            .foregroundStyle(SunbeamTheme.secondary)
+                    }
+                }
+
+                Spacer(minLength: 8)
+
+                VStack(alignment: .trailing, spacing: 1) {
+                    Text(product.displayPrice)
+                        .font(.system(size: 17, weight: .semibold, design: .rounded))
+                        .foregroundStyle(SunbeamTheme.ink)
+                    Text(entitlement.periodLabel(for: product))
+                        .font(.caption2)
+                        .foregroundStyle(SunbeamTheme.secondary)
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 13)
+            .background(SunbeamTheme.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .stroke(isSelected ? SunbeamTheme.ink : SunbeamTheme.hairline, lineWidth: isSelected ? 1.5 : 0.6)
+            )
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var annualSavingHint: String? {
+        guard let monthly = entitlement.products.first(where: { $0.id == SunbeamSubscriptionPlan.monthly.rawValue }),
+              let yearly = entitlement.products.first(where: { $0.id == SunbeamSubscriptionPlan.yearly.rawValue }) else {
+            return nil
+        }
+        let yearlyBaseline = NSDecimalNumber(decimal: monthly.price * 12).doubleValue
+        let yearlyActual = NSDecimalNumber(decimal: yearly.price).doubleValue
+        guard yearlyBaseline > 0, yearlyActual < yearlyBaseline else { return nil }
+        let percent = Int(round((1.0 - yearlyActual / yearlyBaseline) * 100.0))
+        return percent > 0 ? "相比月付立省约 \(percent)%" : nil
     }
 }
 
@@ -159,7 +390,7 @@ struct MacroBoardSheet: View {
             List {
                 Section("快捷组合键") {
                     if hotkeys.isEmpty {
-                        Text("暂无组合键宏").foregroundStyle(Station.ink.opacity(0.45))
+                        Text("暂无组合键宏").foregroundStyle(SunbeamTheme.secondary)
                     } else {
                         ForEach(hotkeys) { item in
                             Button {
@@ -167,14 +398,14 @@ struct MacroBoardSheet: View {
                             } label: {
                                 HStack {
                                     Image(systemName: "command")
-                                        .foregroundStyle(Station.ink.opacity(0.75))
+                                        .foregroundStyle(SunbeamTheme.ink.opacity(0.75))
                                         .frame(width: 24)
                                     Text(item.title)
-                                        .foregroundStyle(Station.ink)
+                                        .foregroundStyle(SunbeamTheme.ink)
                                     Spacer()
                                     Image(systemName: "bolt.fill")
                                         .font(.caption)
-                                        .foregroundStyle(Station.ink.opacity(0.4))
+                                        .foregroundStyle(SunbeamTheme.secondary.opacity(0.7))
                                 }
                             }
                             .swipeActions {
@@ -187,10 +418,11 @@ struct MacroBoardSheet: View {
                         }
                     }
                 }
+                .listRowBackground(SunbeamTheme.surface)
 
                 Section("AI 编程 Prompt 模板") {
                     if templates.isEmpty {
-                        Text("暂无文本模板，点击下方新建").foregroundStyle(Station.ink.opacity(0.45))
+                        Text("暂无文本模板，点击下方新建").foregroundStyle(SunbeamTheme.secondary)
                     } else {
                         ForEach(templates) { item in
                             Button {
@@ -199,11 +431,11 @@ struct MacroBoardSheet: View {
                                 VStack(alignment: .leading, spacing: 3) {
                                     Text(item.title)
                                         .font(.subheadline.weight(.medium))
-                                        .foregroundStyle(Station.ink)
+                                        .foregroundStyle(SunbeamTheme.ink)
                                     if let t = item.text {
                                         Text(t)
                                             .font(.caption)
-                                            .foregroundStyle(Station.ink.opacity(0.55))
+                                            .foregroundStyle(SunbeamTheme.secondary)
                                             .lineLimit(2)
                                     }
                                 }
@@ -219,13 +451,14 @@ struct MacroBoardSheet: View {
                         }
                     }
                 }
+                .listRowBackground(SunbeamTheme.surface)
 
                 if addingText {
                     Section("新建 Prompt 模板") {
                         TextField("宏标题（如：写单元测试）", text: $newTitle)
                         TextField("要发送给电脑的内容…", text: $newPrompt)
                         Toggle("发送后自动回车", isOn: $newSubmitEnter)
-                            .tint(Station.online)
+                            .tint(SunbeamTheme.online)
                             .sensoryFeedback(.impact(flexibility: .soft, intensity: 0.8), trigger: newSubmitEnter)
                         HStack(spacing: 10) {
                             Button("保存") {
@@ -248,27 +481,29 @@ struct MacroBoardSheet: View {
                                 newPrompt = ""
                                 addingText = false
                             }
-                            .buttonStyle(StationKey(primary: true, compact: true))
+                            .buttonStyle(SunbeamButtonStyle(primary: true, compact: true))
 
                             Button("取消") {
                                 addingText = false
                             }
-                            .buttonStyle(StationKey(primary: false, compact: true))
+                            .buttonStyle(SunbeamButtonStyle(primary: false, compact: true))
                         }
                     }
+                    .listRowBackground(SunbeamTheme.surface)
                 } else {
                     Section {
                         Button {
                             withAnimation { addingText = true }
                         } label: {
                             Label("新建 Prompt 指令模板", systemImage: "plus.circle.fill")
-                                .foregroundStyle(Station.ink)
+                                .foregroundStyle(SunbeamTheme.ink)
                         }
                     }
+                    .listRowBackground(SunbeamTheme.surface)
                 }
             }
             .scrollContentBackground(.hidden)
-            .background(Station.paper)
+            .background(SunbeamTheme.canvas)
             .scrollDismissesKeyboard(.interactively)
             .navigationTitle("快捷宏")
             .navigationBarTitleDisplayMode(.inline)
@@ -278,7 +513,7 @@ struct MacroBoardSheet: View {
                         UISelectionFeedbackGenerator().selectionChanged()
                         dismiss()
                     }
-                    .foregroundStyle(Station.ink)
+                    .foregroundStyle(SunbeamTheme.ink)
                 }
             }
         }
@@ -310,15 +545,15 @@ struct BiometricLockOverlay: View {
 
     var body: some View {
         ZStack {
-            Station.paper.ignoresSafeArea()
+            SunbeamTheme.canvas.ignoresSafeArea()
             VStack(spacing: 18) {
-                SunbeamBrandMark(size: 58)
+                SunbeamBrandMark(size: 56)
                 Text("Sunbeam 已锁定")
                     .font(.title2.weight(.semibold))
-                    .foregroundStyle(Station.ink)
+                    .foregroundStyle(SunbeamTheme.ink)
                 Text("验证 Face ID 或系统密码以继续操控电脑")
                     .font(.footnote)
-                    .foregroundStyle(Station.ink.opacity(0.6))
+                    .foregroundStyle(SunbeamTheme.secondary)
                 Button {
                     UIImpactFeedbackGenerator(style: .light).impactOccurred()
                     Task { await entitlement.authenticateBiometric() }
@@ -327,7 +562,7 @@ struct BiometricLockOverlay: View {
                         .font(.headline)
                         .padding(.horizontal, 12)
                 }
-                .buttonStyle(StationKey(primary: true))
+                .buttonStyle(SunbeamButtonStyle(primary: true))
                 .padding(.horizontal, 48)
                 .padding(.top, 8)
             }

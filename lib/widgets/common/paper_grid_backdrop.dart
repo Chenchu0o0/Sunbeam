@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../theme/sunbeam_colors.dart';
 
-/// 复刻 Sharkode `PreviewGrid`：步长 3.5pt、1px 极细淡灰垂直渐变纸面微网格。
+/// Sunbeam 极细淡灰垂直渐变微网格背景。
 class PaperGridBackdrop extends StatelessWidget {
   final Widget? child;
 

@@ -8,7 +8,7 @@ import '../../data/voice_input_service.dart';
 import '../../theme/sunbeam_colors.dart';
 import '../../utils/haptics.dart';
 
-/// 供顶栏时钟图标调用：打开 Sharkode 风格「指令记录」暖纸 Sheet。
+/// 供顶栏时钟图标调用：打开「指令记录」Sheet。
 Future<void> showDraftHistorySheet(
   BuildContext context, {
   required ValueChanged<String> onPick,
@@ -163,7 +163,7 @@ Future<void> showDraftHistorySheet(
   );
 }
 
-/// 1:1 复刻 Sharkode 底部对讲机（`RadioControl`）+ 尖尾草稿气泡（`TranscriptBalloon`）+ 贴键盘 `PhoneInputBar`
+/// Sunbeam 底部语音输入控制台 + 草稿预览 + 贴键盘输入栏
 class VoiceComposerBar extends StatefulWidget {
   final String targetHint;
   final bool phoneInputActive;
@@ -435,7 +435,7 @@ class VoiceComposerBarState extends State<VoiceComposerBar> {
     _pressDownAt = null;
     final voice = context.read<VoiceInputService>();
 
-    // Sharkode 逻辑：短按 (<280ms) 且当前无草稿，直接打开草稿编辑 Sheet 打字！
+    // 短按 (<280ms) 且当前无草稿，直接打开草稿编辑 Sheet 打字
     if (heldMs < 280 && _draftBeforeVoice.isEmpty && !_cancelingVoice) {
       await voice.cancelListening();
       if (!mounted) return;
@@ -541,7 +541,7 @@ class VoiceComposerBarState extends State<VoiceComposerBar> {
       );
     }
 
-    // 形态 A：Sharkode 标志性漆黑「按住说话」对讲胶囊 + 尖尾悬浮草稿气泡
+    // 形态 A：语音输入主按钮与悬浮草稿预览
     final hasDraft = _draft.trim().isNotEmpty;
     final capsuleBg =
         _cancelingVoice ? SunbeamColors.cancelRed : SunbeamColors.lacquer;
@@ -756,7 +756,7 @@ class _WaveBars extends StatelessWidget {
   }
 }
 
-/// 复刻 Sharkode `TranscriptBalloon`：带底边 7pt 尖尾的毛玻璃草稿气泡
+/// Sunbeam 草稿预览气泡
 class _TranscriptBalloon extends StatelessWidget {
   final String text;
   final VoidCallback onTap;

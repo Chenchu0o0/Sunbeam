@@ -24,12 +24,12 @@ private enum ActiveSheet: String, Identifiable {
     case terminal
     case imageUpload
     case macroBoard
-    case paywall
+    case subscription
 
     var id: String { rawValue }
 }
 
-/// 1:1 复刻 Sharkode `RemoteDesktopView`：单一 ActiveSheet 路由 + 暖纸漆黑主壳
+/// Sunbeam 主控视图：冷调宣雪白 × 哑光石墨黑极简布局
 struct RemoteDesktopView: View {
     @ObservedObject var model: SunbeamModel
     @ObservedObject var voice: VoiceEngine
@@ -53,7 +53,7 @@ struct RemoteDesktopView: View {
 
     var body: some View {
         ZStack {
-            Station.paper.ignoresSafeArea()
+            SunbeamTheme.canvas.ignoresSafeArea()
 
             if model.activeProfile == nil {
                 unpairedHome
@@ -78,7 +78,7 @@ struct RemoteDesktopView: View {
             switch sheet {
             case .windowPicker:
                 WindowPickerSheet(model: model, entitlement: entitlement, onRequirePremium: {
-                    pendingSheetAfterDismiss = .paywall
+                    pendingSheetAfterDismiss = .subscription
                     activeSheet = nil
                 })
                 .presentationDetents([.medium, .fraction(0.92)])
@@ -96,7 +96,7 @@ struct RemoteDesktopView: View {
                     .presentationDragIndicator(.visible)
             case .settings:
                 PhoneSettingsSheet(model: model, voice: voice, entitlement: entitlement, onOpenPaywall: {
-                    pendingSheetAfterDismiss = .paywall
+                    pendingSheetAfterDismiss = .subscription
                     activeSheet = nil
                 })
                 .presentationDetents([.fraction(0.93)])
@@ -105,7 +105,7 @@ struct RemoteDesktopView: View {
                 PairScannerSheet(model: model)
                     .presentationDetents([.large])
             case .draftEditor:
-                DraftEditorSheet(model: model)
+                PromptEditorSheet(model: model)
                     .presentationDetents([.medium, .large])
                     .presentationDragIndicator(.visible)
             case .terminal:
@@ -120,8 +120,8 @@ struct RemoteDesktopView: View {
                 MacroBoardSheet(model: model, entitlement: entitlement)
                     .presentationDetents([.medium, .large])
                     .presentationDragIndicator(.visible)
-            case .paywall:
-                PaywallSheet(entitlement: entitlement)
+            case .subscription:
+                SubscriptionSheet(entitlement: entitlement)
                     .presentationDetents([.fraction(0.92), .large])
                     .presentationDragIndicator(.visible)
             }
@@ -131,6 +131,9 @@ struct RemoteDesktopView: View {
                 entitlement.lockIfNeeded()
             } else if newPhase == .active {
                 model.handleAppBecameActive()
+                Task {
+                    await entitlement.refreshEntitlements()
+                }
                 if entitlement.isAppLocked {
                     Task { await entitlement.authenticateBiometric() }
                 }
@@ -138,16 +141,17 @@ struct RemoteDesktopView: View {
         }
     }
 
-    // MARK: - 已连接主控台（4 段结构）
+    // MARK: - 已连接主控台
     private var connectedStage: some View {
         VStack(spacing: 0) {
             if !fullscreen && !phoneInputActive {
-                VStack(spacing: 12) {
-                    HStack(spacing: 0) {
-                        StationWordmark()
+                VStack(spacing: 10) {
+                    // 单行极简顶栏
+                    HStack(spacing: 2) {
+                        SunbeamWordmark()
                         Spacer()
                         topIcon("keyboard", active: manualPadOpen) {
-                            withAnimation(.spring(duration: 0.36, bounce: 0.08)) {
+                            withAnimation(.spring(duration: 0.34, bounce: 0.06)) {
                                 manualPadOpen.toggle()
                                 if manualPadOpen { phoneInputActive = false }
                             }
@@ -156,7 +160,7 @@ struct RemoteDesktopView: View {
                             if entitlement.canUse(.macroBoard) {
                                 activeSheet = .macroBoard
                             } else {
-                                activeSheet = .paywall
+                                activeSheet = .subscription
                             }
                         }
                         topIcon("terminal", active: false) { activeSheet = .terminal }
@@ -165,68 +169,81 @@ struct RemoteDesktopView: View {
                         topIcon("gearshape", active: false) { activeSheet = .settings }
                     }
 
-                    HStack(spacing: 10) {
+                    // 一体化分段状态栏（左侧窗口目标 | 0.5pt 发丝分隔 | 右侧设备状态）
+                    HStack(spacing: 0) {
                         Button {
+                            UISelectionFeedbackGenerator().selectionChanged()
                             activeSheet = .windowPicker
                         } label: {
                             HStack(spacing: 6) {
                                 Image(systemName: "macwindow")
-                                    .font(.system(size: 16))
-                                Text(activeWindowTitle)
                                     .font(.system(size: 13.5, weight: .medium))
+                                    .foregroundStyle(SunbeamTheme.secondary)
+                                Text(activeWindowTitle)
+                                    .font(.system(size: 13, weight: .medium))
+                                    .foregroundStyle(SunbeamTheme.ink)
                                     .lineLimit(1)
-                                Spacer(minLength: 2)
+                                Spacer(minLength: 4)
                                 Image(systemName: "chevron.up.chevron.down")
-                                    .font(.system(size: 11, weight: .medium))
-                                    .foregroundStyle(Station.ink.opacity(0.55))
+                                    .font(.system(size: 10, weight: .medium))
+                                    .foregroundStyle(SunbeamTheme.secondary.opacity(0.75))
                             }
-                            .foregroundStyle(Station.ink)
-                            .padding(.horizontal, 10)
-                            .frame(height: 34)
-                            .overlay(
-                                Capsule().stroke(Station.ink.opacity(0.18), lineWidth: 0.75)
-                            )
+                            .padding(.horizontal, 12)
+                            .frame(maxWidth: .infinity, minHeight: 36, maxHeight: 36)
+                            .contentShape(Rectangle())
                         }
+                        .buttonStyle(.plain)
+
+                        Rectangle()
+                            .fill(SunbeamTheme.hairline)
+                            .frame(width: 0.6, height: 18)
 
                         Button {
+                            UISelectionFeedbackGenerator().selectionChanged()
                             activeSheet = .deviceShelf
                         } label: {
                             HStack(spacing: 6) {
                                 Circle()
                                     .fill(statusDotColor)
-                                    .frame(width: 7, height: 7)
+                                    .frame(width: 6.5, height: 6.5)
                                 Text(model.activeProfile?.displayName ?? "设备")
                                     .font(.system(size: 13, weight: .medium))
+                                    .foregroundStyle(SunbeamTheme.ink)
                                     .lineLimit(1)
                                 if let rtt = model.rttMs, model.phase == .connected {
-                                    Text("\(model.activeRoute?.rawValue ?? "LAN") \(rtt)ms")
-                                        .font(.system(size: 10.5))
-                                        .foregroundStyle(Station.ink.opacity(0.45))
+                                    Text("\(rtt)ms")
+                                        .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                                        .foregroundStyle(SunbeamTheme.secondary)
                                 }
                                 Image(systemName: "chevron.down")
-                                    .font(.system(size: 10, weight: .medium))
-                                    .foregroundStyle(Station.ink.opacity(0.55))
+                                    .font(.system(size: 9.5, weight: .medium))
+                                    .foregroundStyle(SunbeamTheme.secondary.opacity(0.75))
                             }
-                            .foregroundStyle(Station.ink)
-                            .padding(.horizontal, 10)
-                            .frame(height: 34)
-                            .background(Color.black.opacity(0.045), in: Capsule())
+                            .padding(.horizontal, 12)
+                            .frame(minHeight: 36, maxHeight: 36)
+                            .contentShape(Rectangle())
                         }
+                        .buttonStyle(.plain)
                     }
+                    .background(SunbeamTheme.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .stroke(SunbeamTheme.hairline, lineWidth: 0.6)
+                    )
                 }
-                .padding(.horizontal, 20)
+                .padding(.horizontal, 16)
                 .padding(.top, 6)
                 .padding(.bottom, 10)
             }
 
             if let notice = model.transientNotice, !fullscreen {
                 HStack(spacing: 8) {
-                    Image(systemName: "exclamationmark.triangle.fill")
+                    Image(systemName: "info.circle.fill")
                         .font(.caption)
-                        .foregroundStyle(.orange)
+                        .foregroundStyle(SunbeamTheme.ink.opacity(0.75))
                     Text(notice)
                         .font(.caption)
-                        .foregroundStyle(Station.ink)
+                        .foregroundStyle(SunbeamTheme.ink)
                         .lineLimit(2)
                     Spacer()
                     Button {
@@ -234,14 +251,18 @@ struct RemoteDesktopView: View {
                     } label: {
                         Image(systemName: "xmark")
                             .font(.caption2.weight(.semibold))
-                            .foregroundStyle(Station.ink.opacity(0.6))
+                            .foregroundStyle(SunbeamTheme.secondary)
                             .frame(width: 24, height: 24)
                     }
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 6)
-                .background(Color.orange.opacity(0.14), in: RoundedRectangle(cornerRadius: 10))
-                .padding(.horizontal, 12)
+                .background(SunbeamTheme.surface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .stroke(SunbeamTheme.hairline, lineWidth: 0.6)
+                )
+                .padding(.horizontal, 16)
                 .padding(.bottom, 6)
             }
 
@@ -249,7 +270,7 @@ struct RemoteDesktopView: View {
                 HStack {
                     Text(msg)
                         .font(.caption)
-                        .foregroundStyle(Station.danger)
+                        .foregroundStyle(SunbeamTheme.danger)
                         .lineLimit(1)
                     Spacer()
                     Button("重连") {
@@ -258,19 +279,24 @@ struct RemoteDesktopView: View {
                         }
                     }
                     .font(.caption.weight(.semibold))
-                    .foregroundStyle(Station.danger)
+                    .foregroundStyle(SunbeamTheme.danger)
                 }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 6)
-                .background(Station.danger.opacity(0.1), in: RoundedRectangle(cornerRadius: 10))
                 .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .background(SunbeamTheme.danger.opacity(0.08), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .stroke(SunbeamTheme.danger.opacity(0.2), lineWidth: 0.5)
+                )
+                .padding(.horizontal, 16)
                 .padding(.bottom, 6)
             }
 
-            DesktopCanvasStage(
+            RemoteStageView(
                 model: model,
                 manualPadOpen: $manualPadOpen,
                 fullscreen: $fullscreen,
+                phoneInputActive: phoneInputActive,
                 onOpenPhoneInput: {
                     manualPadOpen = false
                     phoneInputActive = true
@@ -280,37 +306,35 @@ struct RemoteDesktopView: View {
                 }
             )
 
-            if !fullscreen {
-                if phoneInputActive {
-                    PhoneInputBar(
-                        text: $phoneInputText,
-                        submitEnter: model.submitEnter,
-                        onSend: { text in
-                            model.recordHistory(text, kind: .sent)
-                            model.sendText(text, submitEnter: model.submitEnter)
-                        },
-                        onOpenImageUpload: {
-                            activeSheet = .imageUpload
-                        },
-                        onDismiss: { phoneInputActive = false }
-                    )
-                } else if !manualPadOpen {
-                    RadioControl(
-                        model: model,
-                        voice: voice,
-                        onEditDraft: { activeSheet = .draftEditor },
-                        onSendDraft: {
-                            let text = model.draftText.trimmingCharacters(in: .whitespacesAndNewlines)
-                            guard !text.isEmpty else { return }
-                            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                            model.recordHistory(text, kind: .sent)
-                            model.sendText(text, submitEnter: model.submitEnter)
-                            withAnimation(.spring(duration: 0.44, bounce: 0.08)) {
-                                model.updateDraft("")
-                            }
+            if phoneInputActive {
+                QuickInputBar(
+                    text: $phoneInputText,
+                    submitEnter: model.submitEnter,
+                    onSend: { text in
+                        model.recordHistory(text, kind: .sent)
+                        model.sendText(text, submitEnter: model.submitEnter)
+                    },
+                    onOpenImageUpload: {
+                        activeSheet = .imageUpload
+                    },
+                    onDismiss: { phoneInputActive = false }
+                )
+            } else if !fullscreen && !manualPadOpen {
+                VoiceDeckBar(
+                    model: model,
+                    voice: voice,
+                    onEditDraft: { activeSheet = .draftEditor },
+                    onSendDraft: {
+                        let text = model.draftText.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard !text.isEmpty else { return }
+                        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                        model.recordHistory(text, kind: .sent)
+                        model.sendText(text, submitEnter: model.submitEnter)
+                        withAnimation(.spring(duration: 0.36, bounce: 0.06)) {
+                            model.updateDraft("")
                         }
-                    )
-                }
+                    }
+                )
             }
         }
     }
@@ -318,91 +342,86 @@ struct RemoteDesktopView: View {
     // MARK: - 未连接首页
     private var unpairedHome: some View {
         ZStack {
-            PreviewGrid().ignoresSafeArea()
+            SunbeamBackdrop().ignoresSafeArea()
 
             VStack(alignment: .leading, spacing: 0) {
-                VStack(spacing: 12) {
-                    HStack(spacing: 0) {
-                        StationWordmark()
-                        Spacer()
-                        topIcon("clock.arrow.circlepath", active: false) { activeSheet = .history }
-                        topIcon("qrcode.viewfinder", active: false) { activeSheet = .pair }
-                        topIcon("gearshape", active: false) { activeSheet = .settings }
-                    }
-                    HStack {
-                        Spacer()
-                        Button {
-                            if model.hosts.isEmpty {
-                                activeSheet = .pair
-                            } else {
-                                activeSheet = .deviceShelf
-                            }
-                        } label: {
-                            HStack(spacing: 6) {
-                                Image(systemName: "desktopcomputer").font(.system(size: 14))
-                                Text(model.hosts.isEmpty ? "绑定电脑" : "\(model.hosts.count) 台电脑")
-                                    .font(.system(size: 13, weight: .medium))
-                            }
-                            .foregroundStyle(Station.ink)
-                            .padding(.horizontal, 12)
-                            .frame(height: 34)
-                            .background(Color.black.opacity(0.045), in: Capsule())
-                        }
-                    }
+                HStack(spacing: 2) {
+                    SunbeamWordmark()
+                    Spacer()
+                    topIcon("clock.arrow.circlepath", active: false) { activeSheet = .history }
+                    topIcon("qrcode.viewfinder", active: false) { activeSheet = .pair }
+                    topIcon("gearshape", active: false) { activeSheet = .settings }
                 }
-                .padding(.horizontal, 20)
+                .padding(.horizontal, 16)
                 .padding(.top, 6)
 
                 Spacer()
 
-                VStack(alignment: .leading, spacing: 18) {
+                VStack(alignment: .leading, spacing: 20) {
                     SunbeamBrandMark(size: 56)
 
-                    Text("绑定你的电脑")
-                        .font(.largeTitle.weight(.semibold))
-                        .foregroundStyle(Station.ink)
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("连接你的电脑")
+                            .font(.system(size: 32, weight: .semibold, design: .rounded))
+                            .tracking(-0.5)
+                            .foregroundStyle(SunbeamTheme.ink)
 
-                    Text("局域网与 Tailscale 无服务器直连，离开书桌也能语音遥控桌面。")
-                        .font(.subheadline)
-                        .foregroundStyle(Station.ink.opacity(0.6))
+                        Text("局域网与 Tailscale 点对点加密直连，离开书桌也能精准操控桌面与终端。")
+                            .font(.subheadline)
+                            .foregroundStyle(SunbeamTheme.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
 
-                    if !model.hosts.isEmpty {
-                        ForEach(model.hosts) { h in
+                    VStack(spacing: 10) {
+                        if !model.hosts.isEmpty {
+                            ForEach(model.hosts) { h in
+                                Button {
+                                    Task { await model.connectHost(h) }
+                                } label: {
+                                    HStack {
+                                        Spacer()
+                                        Label("直连 \(h.displayName)", systemImage: "desktopcomputer")
+                                        Spacer()
+                                    }
+                                }
+                                .buttonStyle(SunbeamButtonStyle(primary: true))
+                            }
                             Button {
-                                Task { await model.connectHost(h) }
+                                activeSheet = .deviceShelf
                             } label: {
                                 HStack {
                                     Spacer()
-                                    Label("直连 \(h.displayName)", systemImage: "desktopcomputer")
+                                    Text("管理 \(model.hosts.count) 台已配对电脑")
                                     Spacer()
                                 }
                             }
-                            .buttonStyle(StationKey(primary: true))
-                        }
-                    } else {
-                        Button {
-                            activeSheet = .pair
-                        } label: {
-                            HStack {
-                                Spacer()
-                                Label("扫描绑定码", systemImage: "qrcode.viewfinder")
-                                Spacer()
+                            .buttonStyle(SunbeamButtonStyle(primary: false, compact: true))
+                        } else {
+                            Button {
+                                activeSheet = .pair
+                            } label: {
+                                HStack {
+                                    Spacer()
+                                    Label("扫描配对码", systemImage: "qrcode.viewfinder")
+                                    Spacer()
+                                }
                             }
+                            .buttonStyle(SunbeamButtonStyle(primary: true))
                         }
-                        .buttonStyle(StationKey(primary: true))
                     }
+                    .padding(.top, 4)
                 }
-                .padding(.horizontal, 28)
-                .padding(.bottom, 34)
+                .padding(.horizontal, 24)
+                .padding(.bottom, 36)
             }
         }
     }
 
     private var statusDotColor: Color {
         switch model.phase {
-        case .connected: return Station.online
+        case .connected: return SunbeamTheme.online
         case .connecting, .reconnecting: return .orange
-        case .disconnected, .failed: return Station.danger
+        case .disconnected, .failed: return SunbeamTheme.danger
         }
     }
 
@@ -412,11 +431,14 @@ struct RemoteDesktopView: View {
             action()
         } label: {
             Image(systemName: name)
-                .font(.system(size: 19, weight: .regular))
-                .foregroundStyle(active ? .white : Station.ink)
-                .frame(width: 32, height: 32)
-                .background(active ? Station.lacquer : .clear, in: Circle())
-                .frame(width: 40, height: 40)
+                .font(.system(size: 16, weight: .regular))
+                .foregroundStyle(active ? .white : SunbeamTheme.ink)
+                .frame(width: 30, height: 30)
+                .background(
+                    active ? SunbeamTheme.graphite : .clear,
+                    in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                )
+                .frame(width: 34, height: 38)
         }
     }
 }

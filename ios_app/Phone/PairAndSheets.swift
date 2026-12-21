@@ -3,7 +3,7 @@ import PhotosUI
 import SwiftUI
 import UniformTypeIdentifiers
 
-// MARK: - 1:1 窗口选择器 WindowPickerSheet（带搜索框、查看主屏幕、隐私幕布、应用窗口）
+// MARK: - 窗口选择器 WindowPickerSheet（搜索、查看主屏幕、隐私幕布、应用窗口）
 struct WindowPickerSheet: View {
     @ObservedObject var model: SunbeamModel
     @ObservedObject var entitlement: EntitlementManager
@@ -27,7 +27,7 @@ struct WindowPickerSheet: View {
                 if let notice = localNotice {
                     Text(notice)
                         .font(.footnote)
-                        .foregroundStyle(Station.danger)
+                        .foregroundStyle(SunbeamTheme.danger)
                 }
 
                 Section("快捷操作") {
@@ -38,10 +38,10 @@ struct WindowPickerSheet: View {
                     } label: {
                         HStack {
                             Label("查看主屏幕（全桌面）", systemImage: "desktopcomputer")
-                                .foregroundStyle(Station.ink)
+                                .foregroundStyle(SunbeamTheme.ink)
                             Spacer()
                             if model.activeTarget == SunbeamBinary.primaryDesktop {
-                                Image(systemName: "checkmark").foregroundStyle(Station.ink)
+                                Image(systemName: "checkmark").foregroundStyle(SunbeamTheme.ink)
                             }
                         }
                     }
@@ -59,13 +59,13 @@ struct WindowPickerSheet: View {
                     )) {
                         HStack(spacing: 6) {
                             Label("隐私幕布", systemImage: "eye.slash")
-                                .foregroundStyle(Station.ink)
+                                .foregroundStyle(SunbeamTheme.ink)
                             if !entitlement.canUse(.privacyCurtain) {
                                 ProBadge()
                             }
                         }
                     }
-                    .tint(Station.online)
+                    .tint(SunbeamTheme.online)
                     .sensoryFeedback(.impact(flexibility: .soft, intensity: 0.8), trigger: model.curtainEnabled)
 
                     Button {
@@ -79,7 +79,7 @@ struct WindowPickerSheet: View {
                     } label: {
                         HStack {
                             Label("远程锁屏", systemImage: "lock.fill")
-                                .foregroundStyle(Station.ink)
+                                .foregroundStyle(SunbeamTheme.ink)
                             Spacer()
                             if !entitlement.canUse(.privacyCurtain) {
                                 ProBadge()
@@ -98,7 +98,7 @@ struct WindowPickerSheet: View {
                     } label: {
                         HStack {
                             Label("拉取电脑剪贴板到手机", systemImage: "arrow.down.doc")
-                                .foregroundStyle(Station.ink)
+                                .foregroundStyle(SunbeamTheme.ink)
                             Spacer()
                             if !entitlement.canUse(.clipboardSync) {
                                 ProBadge()
@@ -121,7 +121,7 @@ struct WindowPickerSheet: View {
                     } label: {
                         HStack {
                             Label("推送手机剪贴板到电脑", systemImage: "arrow.up.doc")
-                                .foregroundStyle(Station.ink)
+                                .foregroundStyle(SunbeamTheme.ink)
                             Spacer()
                             if !entitlement.canUse(.clipboardSync) {
                                 ProBadge()
@@ -142,7 +142,7 @@ struct WindowPickerSheet: View {
                                 .rotationEffect(.degrees(refreshAngle))
                             Text("刷新窗口列表")
                         }
-                        .foregroundStyle(Station.ink)
+                        .foregroundStyle(SunbeamTheme.ink)
                     }
                 }
 
@@ -150,7 +150,7 @@ struct WindowPickerSheet: View {
                     let apps = filtered.filter { !$0.isDesktop }
                     if apps.isEmpty {
                         Text("暂无匹配的应用窗口")
-                            .foregroundStyle(Station.ink.opacity(0.45))
+                            .foregroundStyle(SunbeamTheme.ink.opacity(0.45))
                     } else {
                         ForEach(apps) { win in
                             Button {
@@ -161,24 +161,24 @@ struct WindowPickerSheet: View {
                                 HStack(spacing: 12) {
                                     Image(systemName: "macwindow")
                                         .font(.system(size: 20))
-                                        .foregroundStyle(Station.ink.opacity(0.8))
+                                        .foregroundStyle(SunbeamTheme.ink.opacity(0.8))
                                         .frame(width: 28)
                                     VStack(alignment: .leading, spacing: 2) {
                                         Text(win.title)
                                             .font(.subheadline.weight(win.id == model.activeTarget ? .semibold : .regular))
-                                            .foregroundStyle(Station.ink)
+                                            .foregroundStyle(SunbeamTheme.ink)
                                             .lineLimit(1)
                                         if !win.processName.isEmpty {
                                             Text("\(win.processName) · \(win.width)×\(win.height)")
                                                 .font(.caption2)
-                                                .foregroundStyle(Station.ink.opacity(0.5))
+                                                .foregroundStyle(SunbeamTheme.ink.opacity(0.5))
                                         }
                                     }
                                     Spacer()
                                     if win.id == model.activeTarget {
                                         Image(systemName: "checkmark")
                                             .font(.footnote.weight(.semibold))
-                                            .foregroundStyle(Station.ink)
+                                            .foregroundStyle(SunbeamTheme.ink)
                                     }
                                 }
                             }
@@ -187,7 +187,7 @@ struct WindowPickerSheet: View {
                 }
             }
             .scrollContentBackground(.hidden)
-            .background(Station.paper)
+            .background(SunbeamTheme.canvas)
             .scrollDismissesKeyboard(.interactively)
             .refreshable {
                 UIImpactFeedbackGenerator(style: .light).impactOccurred()
@@ -203,7 +203,7 @@ struct WindowPickerSheet: View {
                         UISelectionFeedbackGenerator().selectionChanged()
                         dismiss()
                     }
-                    .foregroundStyle(Station.ink)
+                    .foregroundStyle(SunbeamTheme.ink)
                 }
             }
         }
@@ -212,7 +212,7 @@ struct WindowPickerSheet: View {
     }
 }
 
-// MARK: - 1:1 设备选择器 DeviceShelfSheet
+// MARK: - 设备选择器 DeviceShelfSheet
 struct DeviceShelfSheet: View {
     @ObservedObject var model: SunbeamModel
     let onOpenPair: () -> Void
@@ -227,24 +227,24 @@ struct DeviceShelfSheet: View {
                             let active = model.activeProfile?.hostId == host.hostId
                             HStack(spacing: 12) {
                                 Circle()
-                                    .fill(active && model.phase == .connected ? Station.online : Station.ink.opacity(0.25))
+                                    .fill(active && model.phase == .connected ? SunbeamTheme.online : SunbeamTheme.ink.opacity(0.25))
                                     .frame(width: 8, height: 8)
                                 VStack(alignment: .leading, spacing: 2) {
                                     HStack(spacing: 6) {
                                         Text(host.displayName)
                                             .font(.subheadline.weight(.semibold))
-                                            .foregroundStyle(Station.ink)
+                                            .foregroundStyle(SunbeamTheme.ink)
                                         if active {
                                             Text("当前")
                                                 .font(.caption2)
                                                 .padding(.horizontal, 6)
                                                 .padding(.vertical, 1)
-                                                .overlay(Capsule().stroke(Station.ink.opacity(0.2), lineWidth: 0.75))
+                                                .overlay(Capsule().stroke(SunbeamTheme.ink.opacity(0.2), lineWidth: 0.75))
                                         }
                                     }
                                     Text(([host.lanIps.first, host.tailscaleIp.map { "TS \($0)" }].compactMap { $0 }).joined(separator: " · "))
                                         .font(.caption2)
-                                        .foregroundStyle(Station.ink.opacity(0.5))
+                                        .foregroundStyle(SunbeamTheme.ink.opacity(0.5))
                                 }
                                 Spacer()
                                 Button(role: .destructive) {
@@ -252,7 +252,7 @@ struct DeviceShelfSheet: View {
                                 } label: {
                                     Image(systemName: "trash")
                                         .font(.caption)
-                                        .foregroundStyle(Station.danger)
+                                        .foregroundStyle(SunbeamTheme.danger)
                                         .frame(width: 30, height: 30)
                                 }
                                 .buttonStyle(.plain)
@@ -279,18 +279,18 @@ struct DeviceShelfSheet: View {
                             Spacer()
                         }
                     }
-                    .buttonStyle(StationKey(primary: true))
+                    .buttonStyle(SunbeamButtonStyle(primary: true))
                     .listRowBackground(Color.clear)
                     .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
                 }
             }
             .scrollContentBackground(.hidden)
-            .background(Station.paper)
+            .background(SunbeamTheme.canvas)
             .navigationTitle("设备")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("完成") { dismiss() }.foregroundStyle(Station.ink)
+                    Button("完成") { dismiss() }.foregroundStyle(SunbeamTheme.ink)
                 }
             }
         }
@@ -298,7 +298,7 @@ struct DeviceShelfSheet: View {
     }
 }
 
-// MARK: - 1:1 指令记录 SentHistorySheet
+// MARK: - 指令记录 SentHistorySheet
 struct SentHistorySheet: View {
     @ObservedObject var model: SunbeamModel
     @Environment(\.dismiss) private var dismiss
@@ -315,7 +315,7 @@ struct SentHistorySheet: View {
             List {
                 if items.isEmpty {
                     Text("暂无指令记录")
-                        .foregroundStyle(Station.ink.opacity(0.45))
+                        .foregroundStyle(SunbeamTheme.ink.opacity(0.45))
                 } else {
                     ForEach(items) { item in
                         Button {
@@ -326,11 +326,11 @@ struct SentHistorySheet: View {
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(item.text)
                                     .font(.subheadline)
-                                    .foregroundStyle(Station.ink)
+                                    .foregroundStyle(SunbeamTheme.ink)
                                     .lineLimit(3)
                                 Text(item.kind.rawValue)
                                     .font(.caption2)
-                                    .foregroundStyle(Station.ink.opacity(0.45))
+                                    .foregroundStyle(SunbeamTheme.ink.opacity(0.45))
                             }
                             .padding(.vertical, 2)
                         }
@@ -345,7 +345,7 @@ struct SentHistorySheet: View {
                 }
             }
             .scrollContentBackground(.hidden)
-            .background(Station.paper)
+            .background(SunbeamTheme.canvas)
             .scrollDismissesKeyboard(.interactively)
             .searchable(text: $query, prompt: "搜索已发送或已清除草稿")
             .navigationTitle("指令记录")
@@ -354,11 +354,11 @@ struct SentHistorySheet: View {
                 ToolbarItem(placement: .topBarLeading) {
                     if !model.history.isEmpty {
                         Button("清空", role: .destructive) { model.clearHistory() }
-                            .foregroundStyle(Station.danger)
+                            .foregroundStyle(SunbeamTheme.danger)
                     }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("完成") { dismiss() }.foregroundStyle(Station.ink)
+                    Button("完成") { dismiss() }.foregroundStyle(SunbeamTheme.ink)
                 }
             }
         }
@@ -366,7 +366,7 @@ struct SentHistorySheet: View {
     }
 }
 
-// MARK: - 1:1 设置 Sheet PhoneSettingsSheet
+// MARK: - 设置 Sheet PhoneSettingsSheet
 struct PhoneSettingsSheet: View {
     @ObservedObject var model: SunbeamModel
     @ObservedObject var voice: VoiceEngine
@@ -390,24 +390,24 @@ struct PhoneSettingsSheet: View {
                         HStack(spacing: 12) {
                             Image(systemName: entitlement.isPremium ? "checkmark.seal.fill" : "sparkles")
                                 .font(.title3)
-                                .foregroundStyle(entitlement.isPremium ? Station.online : Station.ink)
+                                .foregroundStyle(entitlement.isPremium ? SunbeamTheme.online : SunbeamTheme.ink)
                             VStack(alignment: .leading, spacing: 2) {
                                 HStack(spacing: 6) {
                                     Text(entitlement.isPremium ? "Sunbeam Premium" : "升级 Sunbeam Premium")
                                         .font(.subheadline.weight(.semibold))
-                                        .foregroundStyle(Station.ink)
+                                        .foregroundStyle(SunbeamTheme.ink)
                                     if !entitlement.isPremium {
                                         ProBadge()
                                     }
                                 }
-                                Text(entitlement.isPremium ? (entitlement.licenseLabel ?? "已解锁全部进阶能力") : "当前全部基础功能永久免费，点击查看进阶权益")
+                                Text(entitlement.isPremium ? (entitlement.subscriptionStatusText ?? "已订阅全部进阶能力") : "基础远程控制永久免费，点击查看订阅方案")
                                     .font(.caption2)
-                                    .foregroundStyle(Station.ink.opacity(0.55))
+                                    .foregroundStyle(SunbeamTheme.ink.opacity(0.55))
                             }
                             Spacer()
                             Image(systemName: "chevron.right")
                                 .font(.caption)
-                                .foregroundStyle(Station.ink.opacity(0.35))
+                                .foregroundStyle(SunbeamTheme.ink.opacity(0.35))
                         }
                         .padding(.vertical, 2)
                     }
@@ -424,13 +424,13 @@ struct PhoneSettingsSheet: View {
                     )) {
                         HStack(spacing: 6) {
                             Label("Face ID 应用锁", systemImage: "faceid")
-                                .foregroundStyle(Station.ink)
+                                .foregroundStyle(SunbeamTheme.ink)
                             if !entitlement.canUse(.biometricLock) {
                                 ProBadge()
                             }
                         }
                     }
-                    .tint(Station.online)
+                    .tint(SunbeamTheme.online)
                     .sensoryFeedback(.impact(flexibility: .soft, intensity: 0.8), trigger: entitlement.biometricLockEnabled)
                 }
 
@@ -456,7 +456,7 @@ struct PhoneSettingsSheet: View {
                             get: { model.keepAwake },
                             set: { model.setKeepAwake($0) }
                         ))
-                        .tint(Station.online)
+                        .tint(SunbeamTheme.online)
                         .sensoryFeedback(.impact(flexibility: .soft, intensity: 0.8), trigger: model.keepAwake)
 
                         VStack(alignment: .leading, spacing: 6) {
@@ -464,10 +464,10 @@ struct PhoneSettingsSheet: View {
                                 Text("触摸板灵敏度")
                                 Spacer()
                                 Text(String(format: "%.1fx", model.touchpadSensitivity))
-                                    .foregroundStyle(Station.ink.opacity(0.55))
+                                    .foregroundStyle(SunbeamTheme.ink.opacity(0.55))
                             }
                             Slider(value: $model.touchpadSensitivity, in: 0.8...3.5, step: 0.1)
-                                .tint(Station.ink)
+                                .tint(SunbeamTheme.ink)
                         }
                     }
 
@@ -485,15 +485,15 @@ struct PhoneSettingsSheet: View {
                                     ntfyUrl: ntfyText.trimmingCharacters(in: .whitespacesAndNewlines)
                                 )
                             }
-                            .buttonStyle(StationKey(primary: true, compact: true))
+                            .buttonStyle(SunbeamButtonStyle(primary: true, compact: true))
 
                             Button("测试推送") {
                                 model.sendNotifyTest()
                             }
-                            .buttonStyle(StationKey(primary: false, compact: true))
+                            .buttonStyle(SunbeamButtonStyle(primary: false, compact: true))
                         }
                         if let fb = model.notifyFeedback {
-                            Text(fb).font(.caption).foregroundStyle(Station.ink.opacity(0.6))
+                            Text(fb).font(.caption).foregroundStyle(SunbeamTheme.ink.opacity(0.6))
                         }
                     }
 
@@ -510,7 +510,7 @@ struct PhoneSettingsSheet: View {
                             .autocorrectionDisabled()
                         Text("指纹：\(profile.fingerprint)")
                             .font(.system(.caption2, design: .monospaced))
-                            .foregroundStyle(Station.ink.opacity(0.5))
+                            .foregroundStyle(SunbeamTheme.ink.opacity(0.5))
                         Button("保存地址并重测速") {
                             var next = profile
                             let ts = tailscaleText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -520,7 +520,7 @@ struct PhoneSettingsSheet: View {
                             model.updateProfile(next)
                             Task { await model.connectHost(next) }
                         }
-                        .foregroundStyle(Station.ink)
+                        .foregroundStyle(SunbeamTheme.ink)
                     }
                 }
 
@@ -534,13 +534,13 @@ struct PhoneSettingsSheet: View {
                 }
             }
             .scrollContentBackground(.hidden)
-            .background(Station.paper)
+            .background(SunbeamTheme.canvas)
             .scrollDismissesKeyboard(.interactively)
             .navigationTitle("设置")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("完成") { dismiss() }.foregroundStyle(Station.ink)
+                    Button("完成") { dismiss() }.foregroundStyle(SunbeamTheme.ink)
                 }
             }
         }
@@ -556,7 +556,7 @@ struct PhoneSettingsSheet: View {
     }
 }
 
-// MARK: - 1:1 扫码配对与手动/mDNS 指纹核对 PairScannerSheet
+// MARK: - 扫码配对与手动/mDNS 指纹核对 PairScannerSheet
 struct PairScannerSheet: View {
     @ObservedObject var model: SunbeamModel
     @Environment(\.dismiss) private var dismiss
@@ -576,7 +576,7 @@ struct PairScannerSheet: View {
                 if manualMode {
                     List {
                         if let err = errorMsg {
-                            Text(err).font(.footnote).foregroundStyle(Station.danger)
+                            Text(err).font(.footnote).foregroundStyle(SunbeamTheme.danger)
                         }
 
                         if !model.discovered.isEmpty {
@@ -589,11 +589,11 @@ struct PairScannerSheet: View {
                                     } label: {
                                         HStack {
                                             Label(item.name, systemImage: "desktopcomputer")
-                                                .foregroundStyle(Station.ink)
+                                                .foregroundStyle(SunbeamTheme.ink)
                                             Spacer()
                                             Text("\(item.address):\(item.port)")
                                                 .font(.caption)
-                                                .foregroundStyle(Station.ink.opacity(0.5))
+                                                .foregroundStyle(SunbeamTheme.ink.opacity(0.5))
                                         }
                                     }
                                 }
@@ -615,7 +615,7 @@ struct PairScannerSheet: View {
                                     Spacer()
                                 }
                             }
-                            .buttonStyle(StationKey(primary: true, compact: true))
+                            .buttonStyle(SunbeamButtonStyle(primary: true, compact: true))
                             .disabled(busy || address.trimmingCharacters(in: .whitespaces).isEmpty)
                             .listRowBackground(Color.clear)
                         }
@@ -626,19 +626,19 @@ struct PairScannerSheet: View {
                                     .font(.subheadline.weight(.semibold))
                                 Text(probe.fingerprint)
                                     .font(.system(.caption2, design: .monospaced))
-                                    .foregroundStyle(Station.ink.opacity(0.7))
+                                    .foregroundStyle(SunbeamTheme.ink.opacity(0.7))
                                 TextField("输入电脑上的 6 位 PIN", text: $pin)
                                     .keyboardType(.numberPad)
                                 Button("信任指纹并完成配对") {
                                     claimManual(probe)
                                 }
-                                .buttonStyle(StationKey(primary: true, compact: true))
+                                .buttonStyle(SunbeamButtonStyle(primary: true, compact: true))
                                 .disabled(busy || pin.trimmingCharacters(in: .whitespaces).count != 6)
                             }
                         }
                     }
                     .scrollContentBackground(.hidden)
-                    .background(Station.paper)
+                    .background(SunbeamTheme.canvas)
                     .scrollDismissesKeyboard(.interactively)
                 } else {
                     ZStack {
@@ -660,7 +660,7 @@ struct PairScannerSheet: View {
                                     .foregroundStyle(.white)
                                     .padding(.horizontal, 14)
                                     .padding(.vertical, 8)
-                                    .background(Station.danger, in: Capsule())
+                                    .background(SunbeamTheme.danger, in: Capsule())
                                     .padding(.bottom, 8)
                             }
                             VStack(spacing: 4) {
@@ -685,14 +685,14 @@ struct PairScannerSheet: View {
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Button("关闭") { dismiss() }
-                        .foregroundStyle(manualMode ? Station.ink : .white)
+                        .foregroundStyle(manualMode ? SunbeamTheme.ink : .white)
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button(manualMode ? "扫码" : "手动输入") {
                         manualMode.toggle()
                         errorMsg = nil
                     }
-                    .foregroundStyle(manualMode ? Station.ink : .white)
+                    .foregroundStyle(manualMode ? SunbeamTheme.ink : .white)
                 }
             }
         }
@@ -929,10 +929,10 @@ struct TerminalSheet: View {
                                     Image(systemName: "xmark").font(.system(size: 10))
                                 }
                             }
-                            .foregroundStyle(active ? .white : Station.ink)
+                            .foregroundStyle(active ? .white : SunbeamTheme.ink)
                             .padding(.horizontal, 10)
                             .padding(.vertical, 6)
-                            .background(active ? Station.lacquer : Color.black.opacity(0.06), in: Capsule())
+                            .background(active ? SunbeamTheme.graphite : Color.black.opacity(0.06), in: Capsule())
                             .onTapGesture {
                                 selectedId = s.id
                                 model.subscribePty(s.id)
@@ -943,7 +943,7 @@ struct TerminalSheet: View {
                         } label: {
                             Image(systemName: "plus")
                                 .font(.caption.weight(.bold))
-                                .foregroundStyle(Station.ink)
+                                .foregroundStyle(SunbeamTheme.ink)
                                 .frame(width: 28, height: 28)
                                 .background(Color.black.opacity(0.06), in: Circle())
                         }
@@ -951,7 +951,7 @@ struct TerminalSheet: View {
                     .padding(.horizontal, 12)
                     .padding(.vertical, 8)
                 }
-                .background(Station.paper)
+                .background(SunbeamTheme.canvas)
 
                 // 终端输出区
                 ScrollViewReader { proxy in
@@ -984,7 +984,7 @@ struct TerminalSheet: View {
                     .padding(.horizontal, 10)
                     .padding(.vertical, 6)
                 }
-                .background(Station.paper)
+                .background(SunbeamTheme.canvas)
 
                 HStack(spacing: 8) {
                     TextField("输入终端命令…", text: $cmdText)
@@ -995,25 +995,25 @@ struct TerminalSheet: View {
                         .padding(.horizontal, 12)
                         .frame(height: 38)
                         .background(Color.white, in: Capsule())
-                        .overlay(Capsule().stroke(Station.ink.opacity(0.18), lineWidth: 0.75))
+                        .overlay(Capsule().stroke(SunbeamTheme.ink.opacity(0.18), lineWidth: 0.75))
 
                     Button(action: sendCmd) {
                         Image(systemName: "arrow.up")
                             .font(.system(size: 15, weight: .semibold))
                             .foregroundStyle(.white)
                             .frame(width: 34, height: 34)
-                            .background(Station.lacquer, in: Circle())
+                            .background(SunbeamTheme.graphite, in: Circle())
                     }
                 }
                 .padding(.horizontal, 12)
                 .padding(.bottom, 10)
-                .background(Station.paper)
+                .background(SunbeamTheme.canvas)
             }
             .navigationTitle("原生终端")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("完成") { dismiss() }.foregroundStyle(Station.ink)
+                    Button("完成") { dismiss() }.foregroundStyle(SunbeamTheme.ink)
                 }
             }
         }
@@ -1038,7 +1038,7 @@ struct TerminalSheet: View {
         } label: {
             Text(label)
                 .font(.caption.weight(.medium))
-                .foregroundStyle(Station.ink)
+                .foregroundStyle(SunbeamTheme.ink)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 6)
                 .background(Color.black.opacity(0.07), in: RoundedRectangle(cornerRadius: 7))
@@ -1083,21 +1083,21 @@ struct ImageUploadSheet: View {
                 if let hint = hintMessage {
                     Text(hint)
                         .font(.footnote)
-                        .foregroundStyle(Station.danger)
+                        .foregroundStyle(SunbeamTheme.danger)
                 }
 
                 Section("选择截图或图片") {
                     PhotosPicker(selection: $pickedItem, matching: .images, photoLibrary: .shared()) {
                         HStack {
                             Label("从相册选择截图 / 图片", systemImage: "photo.on.rectangle")
-                                .foregroundStyle(Station.ink)
+                                .foregroundStyle(SunbeamTheme.ink)
                             Spacer()
                             if loadingImage {
                                 ProgressView()
                             } else {
                                 Image(systemName: "chevron.right")
                                     .font(.caption)
-                                    .foregroundStyle(Station.ink.opacity(0.35))
+                                    .foregroundStyle(SunbeamTheme.ink.opacity(0.35))
                             }
                         }
                     }
@@ -1107,11 +1107,11 @@ struct ImageUploadSheet: View {
                     } label: {
                         HStack {
                             Label("读取剪贴板截图", systemImage: "doc.on.clipboard")
-                                .foregroundStyle(Station.ink)
+                                .foregroundStyle(SunbeamTheme.ink)
                             Spacer()
                             Image(systemName: "chevron.right")
                                 .font(.caption)
-                                .foregroundStyle(Station.ink.opacity(0.35))
+                                .foregroundStyle(SunbeamTheme.ink.opacity(0.35))
                         }
                     }
                 }
@@ -1143,7 +1143,7 @@ struct ImageUploadSheet: View {
 
                             Text("像素尺寸：\(Int(img.size.width * img.scale)) × \(Int(img.size.height * img.scale))（发送前自动烤正方向并压缩至 ≤1920px）")
                                 .font(.caption2)
-                                .foregroundStyle(Station.ink.opacity(0.55))
+                                .foregroundStyle(SunbeamTheme.ink.opacity(0.55))
                         }
                         .padding(.vertical, 4)
                     }
@@ -1154,7 +1154,7 @@ struct ImageUploadSheet: View {
                         .submitLabel(.done)
 
                     Toggle("粘贴后自动回车发送", isOn: $autoSend)
-                        .tint(Station.online)
+                        .tint(SunbeamTheme.online)
                         .sensoryFeedback(.impact(flexibility: .soft, intensity: 0.8), trigger: autoSend)
                 }
 
@@ -1176,21 +1176,21 @@ struct ImageUploadSheet: View {
                             Spacer()
                         }
                     }
-                    .buttonStyle(StationKey(primary: true))
+                    .buttonStyle(SunbeamButtonStyle(primary: true))
                     .disabled(selectedImage == nil || model.isUploadingImage || loadingImage)
                     .listRowBackground(Color.clear)
                     .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
                 }
             }
             .scrollContentBackground(.hidden)
-            .background(Station.paper)
+            .background(SunbeamTheme.canvas)
             .scrollDismissesKeyboard(.interactively)
             .navigationTitle("上传截图到对话框")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("关闭") { dismiss() }
-                        .foregroundStyle(Station.ink)
+                        .foregroundStyle(SunbeamTheme.ink)
                 }
             }
         }

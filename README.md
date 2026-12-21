@@ -1,6 +1,6 @@
 # Sunbeam（晴束）
 
-Sunbeam（晴束）是一个**无自建公网服务器、独立单仓的移动 AI 编程遥控器**，对标 Sharkode 的操控理念：让你离开电脑时，通过 iPhone 随时随地直连掌控 Windows 桌面上的任意窗口（Cursor、VS Code、Claude Code、Codex、DSH 等）与原生终端。
+Sunbeam（晴束）是一个**无自建公网服务器、独立单仓的移动 AI 编程遥控器**：让你离开电脑时，通过 iPhone 随时随地直连掌控 Windows 桌面上的任意窗口（Cursor、VS Code、Claude Code、Codex、DSH 等）与原生终端。
 
 ## 核心特性
 
@@ -71,4 +71,4 @@ cargo build --release
 
 ## 许可证
 
-AGPL-3.0 License
+MIT License

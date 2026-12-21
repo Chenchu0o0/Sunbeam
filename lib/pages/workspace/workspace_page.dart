@@ -35,7 +35,7 @@ class _WorkspacePageState extends State<WorkspacePage> {
     FocusManager.instance.primaryFocus?.unfocus();
   }
 
-  /// 复刻 Sharkode `PairView.devices` 设备选择暖纸 Sheet
+  /// 设备选择 Sheet
   Future<void> _openDeviceSheet(HostManager manager) async {
     _dismissKeyboard();
     SunbeamHaptics.selection();
@@ -151,7 +151,7 @@ class _WorkspacePageState extends State<WorkspacePage> {
     );
   }
 
-  /// 复刻 Sharkode `WindowPicker` 带搜索框的暖纸窗口选择器 Sheet
+  /// 带搜索框的窗口选择器 Sheet
   Future<void> _openWindowSheet(SunbeamHostClient client) async {
     _dismissKeyboard();
     SunbeamHaptics.selection();
@@ -355,7 +355,7 @@ class _WorkspacePageState extends State<WorkspacePage> {
     final keyboardOpen = MediaQuery.of(context).viewInsets.bottom > 0;
 
     if (client == null) {
-      return _SharkodeHomeScaffold(
+      return _SunbeamHomeScaffold(
         manager: manager,
         onOpenDevices: () => unawaited(_openDeviceSheet(manager)),
         onOpenHistory: _openHistory,
@@ -385,7 +385,7 @@ class _WorkspacePageState extends State<WorkspacePage> {
             backgroundColor: p.bgBase,
             body: Column(
               children: [
-                // 顶部双行导航区（完全复刻 Sharkode RemoteDesktopView）
+                // 顶部双行导航区
                 if (!hideTopChrome)
                   Padding(
                     padding: EdgeInsets.fromLTRB(
@@ -834,13 +834,13 @@ class _DeviceRow extends StatelessWidget {
   }
 }
 
-/// 复刻 Sharkode 未连接首页：暖纸微网格背景 + 顶栏双行 + 左下角大标题与漆黑 50pt 主胶囊按钮
-class _SharkodeHomeScaffold extends StatelessWidget {
+/// 未连接首页：精密点阵背景 + 顶栏 + 底部主操作区
+class _SunbeamHomeScaffold extends StatelessWidget {
   final HostManager manager;
   final VoidCallback onOpenDevices;
   final VoidCallback onOpenHistory;
 
-  const _SharkodeHomeScaffold({
+  const _SunbeamHomeScaffold({
     required this.manager,
     required this.onOpenDevices,
     required this.onOpenHistory,
