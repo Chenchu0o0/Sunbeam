@@ -19,15 +19,15 @@ struct SubscriptionSheet: View {
     @ObservedObject var entitlement: EntitlementManager
     @Environment(\.dismiss) private var dismiss
 
-    @State private var selectedProductID: String = SunbeamSubscriptionPlan.yearly.rawValue
+    @State private var selectedOfferID: String = SunbeamSubscriptionPlan.yearly.rawValue
     @State private var showManageSubscriptions = false
 
-    private var selectedProduct: Product? {
-        if let matched = entitlement.products.first(where: { $0.id == selectedProductID }) {
+    private var selectedOffer: SubscriptionOfferItem? {
+        if let matched = entitlement.displayOffers.first(where: { $0.id == selectedOfferID }) {
             return matched
         }
-        return entitlement.products.first(where: { $0.id == SunbeamSubscriptionPlan.yearly.rawValue })
-            ?? entitlement.products.first
+        return entitlement.displayOffers.first(where: { $0.id == SunbeamSubscriptionPlan.yearly.rawValue })
+            ?? entitlement.displayOffers.first
     }
 
     var body: some View {
@@ -107,20 +107,28 @@ struct SubscriptionSheet: View {
                     .listRowBackground(SunbeamTheme.surface)
 
                     Section {
-                        Button {
-                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                            showManageSubscriptions = true
-                        } label: {
-                            HStack {
-                                Spacer()
-                                Text("管理订阅")
-                                    .font(.headline)
-                                Spacer()
+                        #if SUNBEAM_PREVIEW_STORE
+                        if entitlement.isUsingPreviewStore {
+                            Button {
+                                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                                entitlement.resetPreviewSubscription()
+                            } label: {
+                                HStack {
+                                    Spacer()
+                                    Text("重置模拟订阅（切回未订阅预览）")
+                                        .font(.headline)
+                                    Spacer()
+                                }
                             }
+                            .buttonStyle(SunbeamButtonStyle(primary: false))
+                            .listRowBackground(Color.clear)
+                            .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 4, trailing: 0))
+                        } else {
+                            manageSubscriptionButton
                         }
-                        .buttonStyle(SunbeamButtonStyle(primary: true))
-                        .listRowBackground(Color.clear)
-                        .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 4, trailing: 0))
+                        #else
+                        manageSubscriptionButton
+                        #endif
 
                         Button {
                             Task { await entitlement.restorePurchases() }
@@ -136,10 +144,18 @@ struct SubscriptionSheet: View {
                         .disabled(entitlement.isPurchasing)
                         .listRowBackground(Color.clear)
                         .listRowInsets(EdgeInsets(top: 2, leading: 0, bottom: 6, trailing: 0))
+                    } footer: {
+                        #if SUNBEAM_PREVIEW_STORE
+                        if entitlement.isUsingPreviewStore {
+                            Text("当前为无签自签预览包，点击上方按钮可随时切换回未订阅界面重新体验购买流程。")
+                                .font(.caption2)
+                                .foregroundStyle(SunbeamTheme.secondary)
+                        }
+                        #endif
                     }
                 } else {
                     Section("选择订阅方案") {
-                        if entitlement.isLoadingProducts && entitlement.products.isEmpty {
+                        if entitlement.isLoadingProducts && entitlement.displayOffers.isEmpty {
                             HStack(spacing: 10) {
                                 ProgressView()
                                 Text("正在加载订阅方案…")
@@ -149,7 +165,7 @@ struct SubscriptionSheet: View {
                             .frame(maxWidth: .infinity, alignment: .center)
                             .padding(.vertical, 14)
                             .listRowBackground(SunbeamTheme.surface)
-                        } else if entitlement.products.isEmpty {
+                        } else if entitlement.displayOffers.isEmpty {
                             VStack(spacing: 10) {
                                 Text("暂未获取到可用订阅方案")
                                     .font(.subheadline.weight(.medium))
@@ -168,8 +184,8 @@ struct SubscriptionSheet: View {
                             .listRowBackground(SunbeamTheme.surface)
                         } else {
                             VStack(spacing: 10) {
-                                ForEach(entitlement.products, id: \.id) { product in
-                                    planCard(for: product)
+                                ForEach(entitlement.displayOffers, id: \.id) { offer in
+                                    planCard(for: offer)
                                 }
                             }
                             .listRowBackground(Color.clear)
@@ -190,10 +206,10 @@ struct SubscriptionSheet: View {
 
                     Section {
                         Button {
-                            guard let product = selectedProduct else { return }
+                            guard let offer = selectedOffer else { return }
                             UIImpactFeedbackGenerator(style: .medium).impactOccurred()
                             Task {
-                                let success = await entitlement.purchase(product)
+                                let success = await entitlement.purchaseOffer(offer)
                                 if success {
                                     dismiss()
                                 }
@@ -211,7 +227,7 @@ struct SubscriptionSheet: View {
                             }
                         }
                         .buttonStyle(SunbeamButtonStyle(primary: true))
-                        .disabled(selectedProduct == nil || entitlement.isPurchasing)
+                        .disabled(selectedOffer == nil || entitlement.isPurchasing)
                         .listRowBackground(Color.clear)
                         .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
 
@@ -242,6 +258,14 @@ struct SubscriptionSheet: View {
                             }
                             .font(.caption2.weight(.medium))
                             .foregroundStyle(SunbeamTheme.ink.opacity(0.75))
+
+                            #if SUNBEAM_PREVIEW_STORE
+                            if entitlement.isUsingPreviewStore {
+                                Text("当前为自签预览包，订阅流程为本地模拟；上架 App Store 正式包将自动切换至 Apple StoreKit 2。")
+                                    .font(.caption2)
+                                    .foregroundStyle(SunbeamTheme.secondary)
+                            }
+                            #endif
                         }
                         .padding(.top, 4)
                     }
@@ -269,37 +293,51 @@ struct SubscriptionSheet: View {
             }
             syncDefaultSelection()
         }
-        .onChange(of: entitlement.products.map(\.id)) {
+        .onChange(of: entitlement.displayOffers.map(\.id)) {
             syncDefaultSelection()
         }
     }
 
+    private var manageSubscriptionButton: some View {
+        Button {
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            showManageSubscriptions = true
+        } label: {
+            HStack {
+                Spacer()
+                Text("管理订阅")
+                    .font(.headline)
+                Spacer()
+            }
+        }
+        .buttonStyle(SunbeamButtonStyle(primary: true))
+        .listRowBackground(Color.clear)
+        .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 4, trailing: 0))
+    }
+
     private var subscribeButtonTitle: String {
-        guard let product = selectedProduct else { return "立即订阅" }
-        if entitlement.introductoryOfferBadge(for: product) != nil {
+        guard let offer = selectedOffer else { return "立即订阅" }
+        if offer.trialBadge != nil {
             return "开始免费试用"
         }
-        return "立即订阅 · \(product.displayPrice)\(entitlement.periodLabel(for: product))"
+        return "立即订阅 · \(offer.displayPrice)\(offer.periodLabel)"
     }
 
     private func syncDefaultSelection() {
-        guard !entitlement.products.isEmpty else { return }
-        if entitlement.products.contains(where: { $0.id == selectedProductID }) {
+        guard !entitlement.displayOffers.isEmpty else { return }
+        if entitlement.displayOffers.contains(where: { $0.id == selectedOfferID }) {
             return
         }
-        selectedProductID = entitlement.products.first(where: { $0.id == SunbeamSubscriptionPlan.yearly.rawValue })?.id
-            ?? entitlement.products[0].id
+        selectedOfferID = entitlement.displayOffers.first(where: { $0.id == SunbeamSubscriptionPlan.yearly.rawValue })?.id
+            ?? entitlement.displayOffers[0].id
     }
 
-    private func planCard(for product: Product) -> some View {
-        let plan = SunbeamSubscriptionPlan(rawValue: product.id)
-        let isSelected = selectedProduct?.id == product.id
-        let trialBadge = entitlement.introductoryOfferBadge(for: product)
-        let savingHint = plan == .yearly ? annualSavingHint : nil
+    private func planCard(for offer: SubscriptionOfferItem) -> some View {
+        let isSelected = selectedOffer?.id == offer.id
 
         return Button {
             UISelectionFeedbackGenerator().selectionChanged()
-            selectedProductID = product.id
+            selectedOfferID = offer.id
         } label: {
             HStack(spacing: 12) {
                 Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
@@ -308,10 +346,10 @@ struct SubscriptionSheet: View {
 
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 6) {
-                        Text(plan?.displayTitle ?? product.displayName)
+                        Text(offer.title)
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(SunbeamTheme.ink)
-                        if plan?.isRecommended == true {
+                        if offer.isRecommended {
                             Text("推荐")
                                 .font(.system(size: 10, weight: .semibold))
                                 .foregroundStyle(.white)
@@ -321,11 +359,11 @@ struct SubscriptionSheet: View {
                         }
                     }
 
-                    if let trialBadge {
+                    if let trialBadge = offer.trialBadge {
                         Text(trialBadge)
                             .font(.caption2.weight(.medium))
                             .foregroundStyle(SunbeamTheme.online)
-                    } else if let savingHint {
+                    } else if let savingHint = offer.savingHint {
                         Text(savingHint)
                             .font(.caption2)
                             .foregroundStyle(SunbeamTheme.secondary)
@@ -339,10 +377,10 @@ struct SubscriptionSheet: View {
                 Spacer(minLength: 8)
 
                 VStack(alignment: .trailing, spacing: 1) {
-                    Text(product.displayPrice)
+                    Text(offer.displayPrice)
                         .font(.system(size: 17, weight: .semibold, design: .rounded))
                         .foregroundStyle(SunbeamTheme.ink)
-                    Text(entitlement.periodLabel(for: product))
+                    Text(offer.periodLabel)
                         .font(.caption2)
                         .foregroundStyle(SunbeamTheme.secondary)
                 }
@@ -356,18 +394,6 @@ struct SubscriptionSheet: View {
             )
         }
         .buttonStyle(.plain)
-    }
-
-    private var annualSavingHint: String? {
-        guard let monthly = entitlement.products.first(where: { $0.id == SunbeamSubscriptionPlan.monthly.rawValue }),
-              let yearly = entitlement.products.first(where: { $0.id == SunbeamSubscriptionPlan.yearly.rawValue }) else {
-            return nil
-        }
-        let yearlyBaseline = NSDecimalNumber(decimal: monthly.price * 12).doubleValue
-        let yearlyActual = NSDecimalNumber(decimal: yearly.price).doubleValue
-        guard yearlyBaseline > 0, yearlyActual < yearlyBaseline else { return nil }
-        let percent = Int(round((1.0 - yearlyActual / yearlyBaseline) * 100.0))
-        return percent > 0 ? "相比月付立省约 \(percent)%" : nil
     }
 }
 

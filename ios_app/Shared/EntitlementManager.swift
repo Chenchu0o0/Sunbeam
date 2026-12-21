@@ -67,7 +67,29 @@ enum SunbeamSubscriptionPlan: String, CaseIterable, Identifiable {
     }
 }
 
-/// 合规文档链接（上架 App Store 前替换为正式域名）
+/// 统一订阅展示模型（正式 StoreKit 商品与自签预览模拟方案共用同一套卡片 UI）
+struct SubscriptionOfferItem: Identifiable, Equatable {
+    let id: String
+    let title: String
+    let displayPrice: String
+    let periodLabel: String
+    let trialBadge: String?
+    let savingHint: String?
+    let isRecommended: Bool
+    let storeProduct: Product?
+
+    static func == (lhs: SubscriptionOfferItem, rhs: SubscriptionOfferItem) -> Bool {
+        lhs.id == rhs.id &&
+            lhs.title == rhs.title &&
+            lhs.displayPrice == rhs.displayPrice &&
+            lhs.periodLabel == rhs.periodLabel &&
+            lhs.trialBadge == rhs.trialBadge &&
+            lhs.savingHint == rhs.savingHint &&
+            lhs.isRecommended == rhs.isRecommended
+    }
+}
+
+// 上架 App Store 前请核对 docs/APP_STORE_RELEASE_CHECKLIST.md
 enum SunbeamLegal {
     static let termsURL = URL(string: "https://sunbeam.app/terms")!
     static let privacyURL = URL(string: "https://sunbeam.app/privacy")!
@@ -150,7 +172,8 @@ private enum StoreVerificationError: Error {
     case failedVerification
 }
 
-/// 统一权限管理器：完全基于 Apple 原生 StoreKit 2 自动续费订阅
+/// 统一权限管理器：正式包完全基于 Apple 原生 StoreKit 2 自动续费订阅；
+/// 仅在 CI 显式传入 SUNBEAM_PREVIEW_STORE 宏的无签预览包中启用本地模拟订阅预览。
 @MainActor
 final class EntitlementManager: ObservableObject {
     @Published private(set) var isPremium: Bool = false
@@ -171,6 +194,9 @@ final class EntitlementManager: ObservableObject {
     private let legacyLicenseLabelKey = "sunbeam.v2.entitlement.label"
     private let biometricKey = "sunbeam.v2.biometric_lock"
     private let macrosKey = "sunbeam.v2.macros"
+    #if SUNBEAM_PREVIEW_STORE
+    private let previewProductIDKey = "sunbeam.preview.active_product_id"
+    #endif
 
     nonisolated(unsafe) private var updatesTask: Task<Void, Never>?
 
@@ -183,6 +209,12 @@ final class EntitlementManager: ObservableObject {
 
     init() {
         loadLocalPreferences()
+        #if SUNBEAM_PREVIEW_STORE
+        if let previewID = UserDefaults.standard.string(forKey: previewProductIDKey),
+           SunbeamSubscriptionPlan.allProductIDs.contains(previewID) {
+            applyPreviewSubscription(productID: previewID)
+        }
+        #endif
         updatesTask = listenForTransactions()
         Task { [weak self] in
             await self?.initializeStore()
@@ -218,6 +250,61 @@ final class EntitlementManager: ObservableObject {
         return isPremium
     }
 
+    /// 是否正在使用编译期隔离的自签预览模拟商店（正式包恒为 false）
+    var isUsingPreviewStore: Bool {
+        #if SUNBEAM_PREVIEW_STORE
+        return products.isEmpty
+        #else
+        return false
+        #endif
+    }
+
+    /// 供订阅页统一渲染的方案列表
+    var displayOffers: [SubscriptionOfferItem] {
+        if !products.isEmpty {
+            let savingHint = computeAnnualSavingHint()
+            return products.map { product in
+                let plan = SunbeamSubscriptionPlan(rawValue: product.id)
+                return SubscriptionOfferItem(
+                    id: product.id,
+                    title: plan?.displayTitle ?? product.displayName,
+                    displayPrice: product.displayPrice,
+                    periodLabel: periodLabel(for: product),
+                    trialBadge: introductoryOfferBadge(for: product),
+                    savingHint: plan == .yearly ? savingHint : nil,
+                    isRecommended: plan?.isRecommended ?? false,
+                    storeProduct: product
+                )
+            }
+        }
+        #if SUNBEAM_PREVIEW_STORE
+        return [
+            SubscriptionOfferItem(
+                id: SunbeamSubscriptionPlan.monthly.rawValue,
+                title: "月度订阅",
+                displayPrice: "¥12.00",
+                periodLabel: "/ 月",
+                trialBadge: "首 7 天免费试用",
+                savingHint: nil,
+                isRecommended: false,
+                storeProduct: nil
+            ),
+            SubscriptionOfferItem(
+                id: SunbeamSubscriptionPlan.yearly.rawValue,
+                title: "年度订阅",
+                displayPrice: "¥98.00",
+                periodLabel: "/ 年",
+                trialBadge: "首 7 天免费试用",
+                savingHint: "相比月付立省约 32%",
+                isRecommended: true,
+                storeProduct: nil
+            ),
+        ]
+        #else
+        return []
+        #endif
+    }
+
     // MARK: - StoreKit 2 商品与订阅权益
 
     func loadProducts() async {
@@ -238,8 +325,10 @@ final class EntitlementManager: ObservableObject {
                 statusIsError = false
             }
         } catch {
-            statusMessage = "无法加载订阅方案：\(error.localizedDescription)"
-            statusIsError = true
+            if !isUsingPreviewStore {
+                statusMessage = "无法加载订阅方案：\(error.localizedDescription)"
+                statusIsError = true
+            }
         }
     }
 
@@ -296,6 +385,14 @@ final class EntitlementManager: ObservableObject {
             willAutoRenew = autoRenew
             subscriptionStatusText = statusText
         } else {
+            #if SUNBEAM_PREVIEW_STORE
+            if let previewID = UserDefaults.standard.string(forKey: previewProductIDKey),
+               SunbeamSubscriptionPlan.allProductIDs.contains(previewID) {
+                applyPreviewSubscription(productID: previewID)
+                return
+            }
+            #endif
+
             isPremium = false
             activeProductID = nil
             expirationDate = nil
@@ -309,6 +406,28 @@ final class EntitlementManager: ObservableObject {
                 UserDefaults.standard.set(false, forKey: biometricKey)
             }
         }
+    }
+
+    func purchaseOffer(_ offer: SubscriptionOfferItem) async -> Bool {
+        if let product = offer.storeProduct {
+            return await purchase(product)
+        }
+        #if SUNBEAM_PREVIEW_STORE
+        guard !isPurchasing else { return false }
+        isPurchasing = true
+        statusMessage = nil
+        statusIsError = false
+        defer { isPurchasing = false }
+
+        try? await Task.sleep(nanoseconds: 350_000_000)
+        UserDefaults.standard.set(offer.id, forKey: previewProductIDKey)
+        applyPreviewSubscription(productID: offer.id)
+        statusMessage = "已开启 Sunbeam Premium（自签预览模拟）"
+        statusIsError = false
+        return true
+        #else
+        return false
+        #endif
     }
 
     func purchase(_ product: Product) async -> Bool {
@@ -357,6 +476,15 @@ final class EntitlementManager: ObservableObject {
         statusIsError = false
         defer { isPurchasing = false }
 
+        #if SUNBEAM_PREVIEW_STORE
+        if isUsingPreviewStore {
+            await refreshEntitlements()
+            statusMessage = isPremium ? "已恢复模拟订阅（自签预览）" : "当前暂无已开启的模拟订阅"
+            statusIsError = false
+            return
+        }
+        #endif
+
         do {
             try await AppStore.sync()
             await refreshEntitlements()
@@ -372,6 +500,39 @@ final class EntitlementManager: ObservableObject {
             statusIsError = true
         }
     }
+
+    #if SUNBEAM_PREVIEW_STORE
+    func resetPreviewSubscription() {
+        UserDefaults.standard.removeObject(forKey: previewProductIDKey)
+        isPremium = false
+        activeProductID = nil
+        expirationDate = nil
+        willAutoRenew = false
+        subscriptionStatusText = nil
+        if biometricLockEnabled || isAppLocked {
+            biometricLockEnabled = false
+            isAppLocked = false
+            UserDefaults.standard.set(false, forKey: biometricKey)
+        }
+        statusMessage = "已重置为未订阅状态（自签预览）"
+        statusIsError = false
+    }
+
+    private func applyPreviewSubscription(productID: String) {
+        let plan = SunbeamSubscriptionPlan(rawValue: productID) ?? .yearly
+        let cal = Calendar.current
+        let expiry = plan == .yearly
+            ? (cal.date(byAdding: .year, value: 1, to: Date()) ?? Date())
+            : (cal.date(byAdding: .month, value: 1, to: Date()) ?? Date())
+        let dateStr = Self.dateFormatter.string(from: expiry)
+
+        isPremium = true
+        activeProductID = plan.rawValue
+        expirationDate = expiry
+        willAutoRenew = true
+        subscriptionStatusText = "\(plan.displayTitle) · 自动续费于 \(dateStr)（预览）"
+    }
+    #endif
 
     func introductoryOfferBadge(for product: Product) -> String? {
         guard let offer = product.subscription?.introductoryOffer,
@@ -399,6 +560,18 @@ final class EntitlementManager: ObservableObject {
         case .year: return period.value == 1 ? "/ 年" : "/ \(period.value) 年"
         @unknown default: return ""
         }
+    }
+
+    private func computeAnnualSavingHint() -> String? {
+        guard let monthly = products.first(where: { $0.id == SunbeamSubscriptionPlan.monthly.rawValue }),
+              let yearly = products.first(where: { $0.id == SunbeamSubscriptionPlan.yearly.rawValue }) else {
+            return nil
+        }
+        let yearlyBaseline = NSDecimalNumber(decimal: monthly.price * 12).doubleValue
+        let yearlyActual = NSDecimalNumber(decimal: yearly.price).doubleValue
+        guard yearlyBaseline > 0, yearlyActual < yearlyBaseline else { return nil }
+        let percent = Int(round((1.0 - yearlyActual / yearlyBaseline) * 100.0))
+        return percent > 0 ? "相比月付立省约 \(percent)%" : nil
     }
 
     private func listenForTransactions() -> Task<Void, Never> {

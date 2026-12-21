@@ -33,6 +33,7 @@ jobs:
 
       - name: Build unsigned native SwiftUI iOS app
         run: |
+          # 仅无签自签预览包启用本地模拟订阅；正式上架 App Store Archive 构建切勿传入此宏（详见 docs/APP_STORE_RELEASE_CHECKLIST.md）
           xcodebuild \
             -project Sunbeam.xcodeproj \
             -scheme Sunbeam \
@@ -42,6 +43,7 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
+            SWIFT_ACTIVE_COMPILATION_CONDITIONS='$(inherited) SUNBEAM_PREVIEW_STORE' \
             build
 
       - name: Verify AppIcon and LaunchScreen in built Info.plist

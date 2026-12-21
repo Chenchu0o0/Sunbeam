@@ -69,6 +69,8 @@ cargo build --release
 
 无需 Mac，推送至 GitHub 即可由内置 GitHub Actions 自动产出 `Sunbeam-unsigned.ipa`，再用 Sideloadly 安装到 iPhone。详细说明见 [ios/README.md](ios/README.md)。
 
+> **上架提醒**：无签预览包在 CI 中通过 `SUNBEAM_PREVIEW_STORE` 开启本地模拟订阅以供体验；未来正式上架 TestFlight / App Store 前请务必核对 [docs/APP_STORE_RELEASE_CHECKLIST.md](docs/APP_STORE_RELEASE_CHECKLIST.md)。
+
 ## 许可证
 
 MIT License
