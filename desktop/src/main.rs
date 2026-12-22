@@ -21,7 +21,7 @@ use tokio::sync::watch;
 use crate::auth::{build_pair_uri, render_svg_qr, PairingState};
 use crate::config::HostConfig;
 use crate::curtain::CurtainState;
-use crate::discovery::{detect_host_addresses, MdnsAdvertiser};
+use crate::discovery::{detect_host_addresses, detect_tailscale_status, MdnsAdvertiser};
 use crate::input::is_process_elevated;
 use crate::notifier::Notifier;
 use crate::power::KeepAwakeGuard;
@@ -38,6 +38,10 @@ struct Cli {
     /// 吊销所有已配对设备后继续运行
     #[arg(long)]
     revoke_all: bool,
+
+    /// 强制重新生成自签 TLS 证书（会导致已配对设备需重新扫码）
+    #[arg(long)]
+    regen_cert: bool,
 
     /// 刷新并打印新的配对二维码
     #[arg(long)]
@@ -132,7 +136,8 @@ async fn main() {
 
     let cli = Cli::parse();
     let addrs = detect_host_addresses();
-    let mut cfg = HostConfig::load_or_create(cli.port, &addrs.all_ips());
+    let ts_status = detect_tailscale_status();
+    let mut cfg = HostConfig::load_or_create_with_regen(cli.port, &addrs.all_ips(), cli.regen_cert);
 
     if cli.revoke_all {
         cfg.paired_devices.clear();
@@ -159,6 +164,7 @@ async fn main() {
         config: Arc::new(Mutex::new(cfg)),
         pairing: pairing.clone(),
         addresses: Arc::new(Mutex::new(addrs.clone())),
+        tailscale_status: Arc::new(Mutex::new(ts_status.clone())),
         power: Arc::new(KeepAwakeGuard::new(keep_awake_init)),
         curtain: Arc::new(CurtainState::new()),
         pty: PtyManager::new(),
@@ -168,9 +174,10 @@ async fn main() {
         revoke_tx,
     };
 
-    // 启动 mDNS 局域网广播
-    let _mdns = MdnsAdvertiser::start(&host_id, &host_name, port, &addrs);
-    if _mdns.is_some() {
+    // 启动 mDNS 局域网广播（IP 变更时支持重建刷新）
+    let mdns_slot: Arc<Mutex<Option<MdnsAdvertiser>>> =
+        Arc::new(Mutex::new(MdnsAdvertiser::start(&host_id, &host_name, port, &addrs)));
+    if mdns_slot.lock().unwrap().is_some() {
         tracing::info!("mDNS 服务已广播: _sunbeam._tcp.local. (port={port})");
     } else {
         tracing::warn!("mDNS 广播启动失败，仍可使用扫码或手动 IP 连接");
@@ -199,20 +206,43 @@ async fn main() {
         }
     });
 
-    // 后台定期刷新本机局域网 / Tailscale IP（支持网络切换后动态更新）
+    // 后台定期刷新本机局域网 / Tailscale IP 与链路状态（支持网络切换后动态更新与重建 mDNS）
     let addr_state = state.clone();
+    let mdns_bg = mdns_slot.clone();
+    let mdns_host_id = host_id.clone();
+    let mdns_host_name = host_name.clone();
     tokio::spawn(async move {
         loop {
             tokio::time::sleep(Duration::from_secs(15)).await;
-            if let Ok(fresh) = tokio::task::spawn_blocking(detect_host_addresses).await {
-                let mut guard = addr_state.addresses.lock().unwrap();
-                if guard.lan_ips != fresh.lan_ips || guard.tailscale_ip != fresh.tailscale_ip {
-                    tracing::info!(
-                        "检测到网络地址变化: lan={:?}, tailscale={:?}",
-                        fresh.lan_ips,
-                        fresh.tailscale_ip
-                    );
-                    *guard = fresh;
+            if let Ok((fresh, fresh_ts)) = tokio::task::spawn_blocking(|| {
+                (detect_host_addresses(), detect_tailscale_status())
+            })
+            .await
+            {
+                let mut changed_addrs = None;
+                {
+                    let mut guard = addr_state.addresses.lock().unwrap();
+                    if guard.lan_ips != fresh.lan_ips || guard.tailscale_ip != fresh.tailscale_ip {
+                        tracing::info!(
+                            "检测到网络地址变化: lan={:?}, tailscale={:?}",
+                            fresh.lan_ips,
+                            fresh.tailscale_ip
+                        );
+                        *guard = fresh.clone();
+                        changed_addrs = Some(fresh);
+                    }
+                }
+                if let Some(new_addrs) = changed_addrs {
+                    let mut slot = mdns_bg.lock().unwrap();
+                    *slot = None; // 先注销旧广播
+                    *slot = MdnsAdvertiser::start(&mdns_host_id, &mdns_host_name, port, &new_addrs);
+                    if slot.is_some() {
+                        tracing::info!("已刷新 mDNS 广播地址: {:?}", new_addrs.all_ips());
+                    }
+                }
+                {
+                    let mut ts_guard = addr_state.tailscale_status.lock().unwrap();
+                    *ts_guard = fresh_ts;
                 }
             }
         }
@@ -227,7 +257,9 @@ async fn main() {
     println!("  监听端口 : {port} (HTTPS / WSS 自签 TLS)");
     println!("  局域网 IP: {}", if addrs.lan_ips.is_empty() { "未检测到".to_string() } else { addrs.lan_ips.join(", ") });
     println!("  Tailscale: {}", addrs.tailscale_ip.as_deref().unwrap_or("未检测到"));
-    if addrs.tailscale_ip.is_none() {
+    if addrs.tailscale_ip.is_some() && !ts_status.running {
+        println!("  Tailscale提示: 当前处于停止状态，跨网连接前请先点击托盘 Connect");
+    } else if addrs.tailscale_ip.is_none() {
         println!("  跨网提示 : 在电脑与 iPhone 登录同一 Tailscale 账号后，出门 4G/5G 自动切换外网直连");
     }
     println!("  管理员权限: {}", if is_process_elevated() { "是（可遥控提权窗口）" } else { "否（仅可遥控普通权限窗口）" });
@@ -305,7 +337,7 @@ async fn main() {
     let app = build_router(state);
     let addr = SocketAddr::from(([0, 0, 0, 0], port));
     axum_server::bind_rustls(addr, tls_config)
-        .serve(app.into_make_service())
+        .serve(app.into_make_service_with_connect_info::<SocketAddr>())
         .await
         .expect("Sunbeam HTTPS/WSS 服务运行失败");
 }

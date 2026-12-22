@@ -143,6 +143,7 @@ final class SunbeamModel: ObservableObject {
     @Published var discovered: [DiscoveredHost] = []
     @Published var activeProfile: HostProfile?
     @Published var activeRoute: RouteKind?
+    @Published var tailscaleRouteInfo: String?
     @Published var phase: ConnectionPhase = .disconnected
     @Published var rttMs: Int?
     @Published var routeDiagnostics: [RouteDiagnostic] = []
@@ -183,6 +184,18 @@ final class SunbeamModel: ObservableObject {
     private var mdnsBrowser: NWBrowser?
     private var activeProbes: [String: NWConnection] = [:]
 
+    private let frameDecodeQueue = DispatchQueue(label: "com.sunbeam.frame.decode", qos: .userInteractive)
+    private let decodeLock = NSLock()
+    private var pendingFrameData: Data?
+    private var isDecodingFrame = false
+
+    private var pathMonitor: NWPathMonitor?
+    private var lastNetworkSignature: String = ""
+    private var pathDebounceTask: Task<Void, Never>?
+    private var pausedForBackground = false
+    private var consecutiveHighRttCount = 0
+    private var lastHighRttNoticeAt: Date?
+
     private let hostsKey = "sunbeam.v2.hosts"
     private let lastHostKey = "sunbeam.v2.last_host"
     private let historyKey = "sunbeam.v2.history"
@@ -197,6 +210,7 @@ final class SunbeamModel: ObservableObject {
             try? await Task.sleep(nanoseconds: 250_000_000)
             guard let self else { return }
             self.startMdnsDiscovery()
+            self.startNetworkPathMonitor()
             if let profile = self.activeProfile {
                 await self.connectHost(profile)
             }
@@ -325,6 +339,7 @@ final class SunbeamModel: ObservableObject {
                             } else {
                                 self.discovered.append(item)
                             }
+                            self.syncDiscoveredHostLanIP(item)
                         }
                     }
                 case .failed, .cancelled:
@@ -341,6 +356,101 @@ final class SunbeamModel: ObservableObject {
             Task { @MainActor [weak self] in
                 try? await Task.sleep(nanoseconds: 3_000_000_000)
                 self?.activeProbes.removeValue(forKey: hostId)?.cancel()
+            }
+        }
+    }
+
+    private func syncDiscoveredHostLanIP(_ item: DiscoveredHost) {
+        let ip = item.address.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !ip.isEmpty, !isTailscaleIP(ip) else { return }
+        guard let idx = hosts.firstIndex(where: { $0.hostId == item.hostId }) else { return }
+        var host = hosts[idx]
+        if host.lanIps.first != ip {
+            var nextIps = host.lanIps.filter { $0 != ip }
+            nextIps.insert(ip, at: 0)
+            if nextIps.count > 4 {
+                nextIps = Array(nextIps.prefix(4))
+            }
+            host.lanIps = nextIps
+            host.port = item.port
+            hosts[idx] = host
+            if activeProfile?.hostId == host.hostId {
+                activeProfile = host
+            }
+            saveHosts()
+        }
+        if activeProfile?.hostId == host.hostId, !manualDisconnect {
+            switch phase {
+            case .reconnecting, .failed:
+                Task { await self.connectHost(host) }
+            default:
+                break
+            }
+        }
+    }
+
+    // MARK: - 系统网络路径变化监听（Wi-Fi ↔ 5G / Tailscale 无感切换）
+    private func startNetworkPathMonitor() {
+        pathMonitor?.cancel()
+        let monitor = NWPathMonitor()
+        monitor.pathUpdateHandler = { [weak self] path in
+            let usesWifi = path.usesInterfaceType(.wifi)
+            let usesCell = path.usesInterfaceType(.cellular)
+            let usesOther = path.usesInterfaceType(.other)
+            let sig = "\(path.status)-\(usesWifi)-\(usesCell)-\(usesOther)"
+            Task { @MainActor [weak self] in
+                self?.handleNetworkPathChange(signature: sig, isSatisfied: path.status == .satisfied, usesWifi: usesWifi)
+            }
+        }
+        monitor.start(queue: .global(qos: .utility))
+        pathMonitor = monitor
+    }
+
+    private func handleNetworkPathChange(signature: String, isSatisfied: Bool, usesWifi: Bool) {
+        if lastNetworkSignature.isEmpty {
+            lastNetworkSignature = signature
+            return
+        }
+        guard signature != lastNetworkSignature else { return }
+        lastNetworkSignature = signature
+        guard isSatisfied, !manualDisconnect, let profile = activeProfile else { return }
+
+        pathDebounceTask?.cancel()
+        pathDebounceTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 800_000_000)
+            guard let self, !Task.isCancelled, !self.manualDisconnect, let latest = self.activeProfile ?? Optional(profile) else { return }
+            switch self.phase {
+            case .reconnecting, .failed, .disconnected:
+                await self.connectHost(latest)
+            case .connected:
+                if self.activeRoute == .lan && !usesWifi {
+                    await self.connectHost(latest)
+                } else if self.activeRoute != .lan && usesWifi {
+                    let lanCandidates = latest.lanIps.map { HostEndpoint(address: $0, port: latest.port, kind: .lan) }
+                    guard !lanCandidates.isEmpty else { return }
+                    let reachableLan: (HostEndpoint, Int)? = await withTaskGroup(of: (HostEndpoint, Int?).self) { group in
+                        for ep in lanCandidates {
+                            group.addTask {
+                                let rtt = await self.measureRtt(endpoint: ep, fingerprint: latest.fingerprint)
+                                return (ep, rtt)
+                            }
+                        }
+                        for await (ep, rtt) in group {
+                            if let rtt {
+                                group.cancelAll()
+                                return (ep, rtt)
+                            }
+                        }
+                        return nil
+                    }
+                    guard !Task.isCancelled, !self.manualDisconnect, self.phase == .connected, self.activeRoute != .lan else { return }
+                    if let (ep, rtt) = reachableLan {
+                        await self.connectDirectly(latest, endpoint: ep)
+                        self.showNotice("已自动切换回局域网直连（\(rtt)ms）", duration: 2.5)
+                    }
+                }
+            case .connecting:
+                break
             }
         }
     }
@@ -419,7 +529,7 @@ final class SunbeamModel: ObservableObject {
         allowRemoteWAN ? profile.candidates : profile.candidates.filter { $0.kind == .lan }
     }
 
-    func pairFromPayload(_ payload: PairingPayload) async throws {
+    func pairFromPayload(_ payload: PairingPayload, onProgress: (@MainActor (String) -> Void)? = nil) async throws {
         guard !payload.ips.isEmpty else {
             throw NSError(domain: "Sunbeam", code: -1, userInfo: [NSLocalizedDescriptionKey: "二维码中未包含主机地址"])
         }
@@ -430,28 +540,56 @@ final class SunbeamModel: ObservableObject {
         guard !targetCandidates.isEmpty else {
             throw NSError(domain: "Sunbeam", code: -3, userInfo: [NSLocalizedDescriptionKey: "跨网远程配对需升级 Sunbeam Premium"])
         }
-        let reachable: String? = await withTaskGroup(of: String?.self) { group in
+
+        await onProgress?("已识别「\(payload.hostName)」· 正在并行探测 \(targetCandidates.count) 个地址…")
+        try Task.checkCancellation()
+
+        var failedDiags: [RouteDiagnostic] = []
+        let matchedDiag: RouteDiagnostic? = await withTaskGroup(of: RouteDiagnostic.self) { group in
             for ip in targetCandidates {
+                let ep = HostEndpoint(
+                    address: ip,
+                    port: payload.port,
+                    kind: isTailscaleIP(ip) ? .tailscale : .lan
+                )
                 group.addTask {
-                    let rtt = await self.measureRtt(address: ip, port: payload.port, fingerprint: payload.fingerprint)
-                    return rtt != nil ? ip : nil
+                    await self.probeEndpoint(ep, fingerprint: payload.fingerprint)
                 }
             }
-            for await found in group {
-                if let ip = found {
+            for await diag in group {
+                if diag.isReachable {
                     group.cancelAll()
-                    return ip
+                    return diag
+                } else {
+                    failedDiags.append(diag)
                 }
             }
             return nil
         }
-        let targetIp = reachable ?? targetCandidates.first(where: { isTailscaleIP($0) }) ?? targetCandidates[0]
+
+        try Task.checkCancellation()
+        guard let best = matchedDiag else {
+            let summary = failedDiags
+                .map { "\($0.endpoint.address): \($0.errorMessage ?? "不可达")" }
+                .joined(separator: "；")
+            throw NSError(
+                domain: "Sunbeam",
+                code: -4,
+                userInfo: [NSLocalizedDescriptionKey: "无法连接电脑（\(summary.isEmpty ? "全部地址超时" : summary)）"]
+            )
+        }
+
+        let rttLabel = best.rttMs.map { " · \($0)ms" } ?? ""
+        await onProgress?("已连上 \(best.endpoint.kind.rawValue)（\(best.endpoint.address)\(rttLabel)），正在核对指纹并完成配对…")
+
         let profile = try await claimPairing(
-            address: targetIp,
+            address: best.endpoint.address,
             port: payload.port,
             pin: payload.pin,
             expectedFingerprint: payload.fingerprint
         )
+        try Task.checkCancellation()
+        await onProgress?("配对成功，正在建立加密画面通道…")
         await connectHost(profile)
     }
 
@@ -481,31 +619,38 @@ final class SunbeamModel: ObservableObject {
             throw URLError(.badServerResponse)
         }
         guard http.statusCode == 200, (json["ok"] as? Bool) == true else {
-            let msg = json["message"] as? String ?? "配对失败"
-            throw NSError(domain: "Sunbeam", code: http.statusCode, userInfo: [NSLocalizedDescriptionKey: msg])
+            let rawMsg = json["message"] as? String ?? "配对失败"
+            let finalMsg = http.statusCode == 401
+                ? "配对 PIN 无效或已过期，请在电脑端终端按 r 刷新后重扫"
+                : rawMsg
+            throw NSError(domain: "Sunbeam", code: http.statusCode, userInfo: [NSLocalizedDescriptionKey: finalMsg])
         }
+
+        let hostId = json["host_id"] as? String ?? UUID().uuidString
+        let existing = hosts.first { $0.hostId == hostId }
 
         var lanIps = json["lan_ips"] as? [String] ?? []
         if !isTailscaleIP(address) && !lanIps.contains(address) {
             lanIps.insert(address, at: 0)
         }
-        let tsIp = (json["tailscale_ip"] as? String) ?? (isTailscaleIP(address) ? address : nil)
+        let tsIp = (json["tailscale_ip"] as? String)
+            ?? (isTailscaleIP(address) ? address : existing?.tailscaleIp)
 
         let profile = HostProfile(
-            hostId: json["host_id"] as? String ?? UUID().uuidString,
-            name: json["host_name"] as? String ?? address,
-            alias: nil,
+            hostId: hostId,
+            name: json["host_name"] as? String ?? existing?.name ?? address,
+            alias: existing?.alias,
             fingerprint: (json["fingerprint"] as? String ?? expectedFingerprint).uppercased(),
             token: json["token"] as? String ?? "",
             lanIps: lanIps,
             tailscaleIp: tsIp,
-            customHost: nil,
+            customHost: existing?.customHost,
             port: (json["port"] as? NSNumber)?.intValue ?? port,
-            quality: .balanced,
-            keepAwake: true,
-            barkUrl: nil,
-            ntfyUrl: nil,
-            idleSecs: 8
+            quality: existing?.quality ?? .balanced,
+            keepAwake: existing?.keepAwake ?? true,
+            barkUrl: existing?.barkUrl,
+            ntfyUrl: existing?.ntfyUrl,
+            idleSecs: existing?.idleSecs ?? 8
         )
         hosts.removeAll { $0.hostId == profile.hostId }
         hosts.append(profile)
@@ -795,12 +940,22 @@ final class SunbeamModel: ObservableObject {
         }
     }
 
+    private var currentRouteKey: String {
+        switch activeRoute {
+        case .lan: return "lan"
+        case .tailscale: return "tailscale"
+        case .custom: return "custom"
+        case nil: return "custom"
+        }
+    }
+
     private func handleBinaryFrame(_ data: Data) {
         guard let (type, sid, payload) = SunbeamBinary.decode(data) else { return }
         if type == SunbeamBinary.video {
-            if let img = UIImage(data: payload) {
-                latestFrame = img
-            }
+            // 立即回传轻量 ACK 释放桌面端流控窗口，防止弱网/中继队头阻塞
+            let ack = SunbeamBinary.encode(type: SunbeamBinary.videoAck, sessionId: sid, payload: Data())
+            wsTask?.send(.data(ack)) { _ in }
+            enqueueFrameDecode(payload)
         } else if type == SunbeamBinary.ptyOut {
             let chunk = String(decoding: payload, as: UTF8.self)
             var current = ptyBuffers[sid] ?? ""
@@ -809,6 +964,39 @@ final class SunbeamModel: ObservableObject {
                 current = String(current.suffix(32_000))
             }
             ptyBuffers[sid] = current
+        }
+    }
+
+    private func enqueueFrameDecode(_ payload: Data) {
+        decodeLock.lock()
+        pendingFrameData = payload
+        let shouldStart = !isDecodingFrame
+        if shouldStart {
+            isDecodingFrame = true
+        }
+        decodeLock.unlock()
+        guard shouldStart else { return }
+
+        frameDecodeQueue.async { [weak self] in
+            while let self {
+                self.decodeLock.lock()
+                guard let raw = self.pendingFrameData else {
+                    self.isDecodingFrame = false
+                    self.decodeLock.unlock()
+                    return
+                }
+                self.pendingFrameData = nil
+                self.decodeLock.unlock()
+
+                let decoded = UIImage(data: raw).map { img in
+                    img.preparingForDisplay() ?? img
+                }
+                if let decoded {
+                    Task { @MainActor [weak self] in
+                        self?.latestFrame = decoded
+                    }
+                }
+            }
         }
     }
 
@@ -827,6 +1015,13 @@ final class SunbeamModel: ObservableObject {
             paused = map["paused"] as? Bool ?? false
             hostElevated = map["elevated"] as? Bool ?? hostElevated
             curtainEnabled = map["curtain_enabled"] as? Bool ?? curtainEnabled
+            if let tsRoute = map["tailscale_route"] as? String, !tsRoute.isEmpty {
+                tailscaleRouteInfo = tsRoute
+            } else if activeRoute == .lan {
+                tailscaleRouteInfo = nil
+            }
+            pausedForBackground = false
+            consecutiveHighRttCount = 0
             if var profile = activeProfile {
                 var changed = false
                 if let serverLan = map["lan_ips"] as? [String], !serverLan.isEmpty, serverLan != profile.lanIps {
@@ -906,9 +1101,40 @@ final class SunbeamModel: ObservableObject {
             }
         case "pong":
             lastPongAt = Date()
+            if let tsRoute = map["tailscale_route"] as? String, !tsRoute.isEmpty {
+                tailscaleRouteInfo = tsRoute
+            } else if activeRoute == .lan {
+                tailscaleRouteInfo = nil
+            }
             if let ts = (map["ts"] as? NSNumber)?.int64Value {
                 let now = Int64(Date().timeIntervalSince1970 * 1000)
-                rttMs = max(0, min(9999, Int(now - ts)))
+                let computed = max(0, min(9999, Int(now - ts)))
+                rttMs = computed
+                sendJSON([
+                    "type": "network.hint",
+                    "route": currentRouteKey,
+                    "rtt_ms": computed,
+                ])
+                if activeRoute != .lan {
+                    if computed > 350 {
+                        consecutiveHighRttCount += 1
+                        let canNotify = lastHighRttNoticeAt.map { Date().timeIntervalSince($0) > 60 } ?? true
+                        if consecutiveHighRttCount >= 3 && canNotify {
+                            lastHighRttNoticeAt = Date()
+                            let relayText: String
+                            if let info = tailscaleRouteInfo, info.hasPrefix("relay:") {
+                                relayText = "（当前中继 \(info.replacingOccurrences(of: "relay:", with: ""))）"
+                            } else {
+                                relayText = ""
+                            }
+                            showNotice("跨网延迟偏高\(relayText)，已自动优化帧率；建议重连 Tailscale 或切「省流」画质", duration: 5.0)
+                        }
+                    } else if computed <= 250 {
+                        consecutiveHighRttCount = 0
+                    }
+                } else {
+                    consecutiveHighRttCount = 0
+                }
             }
         default:
             break
@@ -932,12 +1158,22 @@ final class SunbeamModel: ObservableObject {
         transientNotice = nil
     }
 
+    func handleAppEnteredBackground() {
+        guard phase == .connected else { return }
+        pausedForBackground = true
+        stopCapture()
+    }
+
     func handleAppBecameActive() {
         guard let profile = activeProfile else { return }
         switch phase {
         case .disconnected, .failed, .reconnecting:
             Task { await connectHost(profile) }
         case .connected:
+            if pausedForBackground {
+                pausedForBackground = false
+                startCapture(activeTarget)
+            }
             let stale = lastPongAt.map { Date().timeIntervalSince($0) > 4.0 } ?? true
             if stale {
                 let checkMark = lastPongAt
@@ -993,7 +1229,17 @@ final class SunbeamModel: ObservableObject {
         stopPingTimer()
         pingTimer = Timer.scheduledTimer(withTimeInterval: 3.0, repeats: true) { [weak self] _ in
             Task { @MainActor in
-                self?.sendJSON(["type": "ping", "ts": Int64(Date().timeIntervalSince1970 * 1000)])
+                guard let self, self.phase == .connected, !self.manualDisconnect else { return }
+                if let last = self.lastPongAt, Date().timeIntervalSince(last) > 9.0,
+                   let profile = self.activeProfile {
+                    let ep = self.activeEndpoint ?? profile.candidates.first
+                    if let ep {
+                        self.lastConnectionError = "心跳超时，正在重连…"
+                        self.handleSocketLost(profile: profile, endpoint: ep)
+                        return
+                    }
+                }
+                self.sendJSON(["type": "ping", "ts": Int64(Date().timeIntervalSince1970 * 1000)])
             }
         }
     }
@@ -1043,7 +1289,17 @@ final class SunbeamModel: ObservableObject {
     func startCapture(_ target: String, quality: VideoQuality? = nil) {
         activeTarget = target
         let q = quality ?? activeProfile?.quality ?? .balanced
-        sendJSON(["type": "capture.start", "target": target, "quality": q.rawValue])
+        sendJSON([
+            "type": "capture.start",
+            "target": target,
+            "quality": q.rawValue,
+            "route": currentRouteKey,
+            "flow_control": true,
+        ])
+    }
+
+    func stopCapture() {
+        sendJSON(["type": "capture.stop"])
     }
 
     func sendMouse(

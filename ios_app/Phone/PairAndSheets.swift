@@ -1052,8 +1052,20 @@ private struct HostNetworkDetailView: View {
     let onOpenPaywall: () -> Void
     let onOpenRemoteGuide: () -> Void
 
+    @State private var lanIpsText = ""
     @State private var tailscaleText = ""
     @State private var customHostText = ""
+
+    private var tailscalePathLabel: String? {
+        guard let info = model.tailscaleRouteInfo, !info.isEmpty else { return nil }
+        if info == "direct" { return "P2P 直连" }
+        if info == "stopped" { return "电脑端未开启" }
+        if info.hasPrefix("relay:") {
+            let region = info.replacingOccurrences(of: "relay:", with: "")
+            return "中继（\(region)）"
+        }
+        return info
+    }
 
     private var connectionStateLabel: String {
         switch model.phase {
@@ -1082,6 +1094,17 @@ private struct HostNetworkDetailView: View {
             Section("当前连接状态") {
                 LabeledContent("连接状态", value: connectionStateLabel)
                 LabeledContent("当前线路", value: model.activeRoute?.rawValue ?? "未连接")
+                if let tsPath = tailscalePathLabel {
+                    LabeledContent("Tailscale 路径") {
+                        Text(tsPath)
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(
+                                tsPath == "P2P 直连"
+                                    ? SunbeamTheme.online
+                                    : (tsPath == "电脑端未开启" ? SunbeamTheme.danger : .orange)
+                            )
+                    }
+                }
                 LabeledContent("主机权限", value: model.hostElevated ? "管理员（可控提权窗口）" : "普通权限")
                 LabeledContent("LAN", value: profile.lanIps.isEmpty ? "无" : profile.lanIps.joined(separator: ", "))
                 LabeledContent("端口", value: "\(profile.port)")
@@ -1138,6 +1161,14 @@ private struct HostNetworkDetailView: View {
                 }
                 .listRowBackground(SunbeamTheme.surface)
             }
+
+            Section("局域网地址（可选手动修改）") {
+                TextField("多个 IP 用逗号分隔，如 192.168.1.10", text: $lanIpsText)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .keyboardType(.numbersAndPunctuation)
+            }
+            .listRowBackground(SunbeamTheme.surface)
 
             if entitlement.canUse(.remoteWAN) {
                 Section("远程直连地址") {
@@ -1263,6 +1294,7 @@ private struct HostNetworkDetailView: View {
         .navigationTitle("主机网络与线路")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear {
+            lanIpsText = profile.lanIps.joined(separator: ", ")
             tailscaleText = profile.tailscaleIp ?? ""
             customHostText = profile.customHost ?? ""
         }
@@ -1270,6 +1302,15 @@ private struct HostNetworkDetailView: View {
 
     private func buildUpdatedProfile() -> HostProfile {
         var next = profile
+        let parsedLan = lanIpsText
+            .split(whereSeparator: { $0 == "," || $0 == "，" || $0 == " " || $0 == "\n" })
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        var uniqueLan: [String] = []
+        for ip in parsedLan where !uniqueLan.contains(ip) {
+            uniqueLan.append(ip)
+        }
+        next.lanIps = uniqueLan
         let ts = trimmedTailscaleIP
         next.tailscaleIp = ts.isEmpty ? nil : ts
         let c = customHostText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1412,6 +1453,9 @@ struct PairScannerSheet: View {
     @State private var pin = ""
     @State private var busy = false
     @State private var errorMsg: String?
+    @State private var scanStatus: String?
+    @State private var pairTask: Task<Void, Never>?
+    @State private var scannerResetToken = 0
     @State private var probeResult: HostProbeInfo?
     @State private var scannedOnce = false
 
@@ -1488,25 +1532,78 @@ struct PairScannerSheet: View {
                 } else {
                     ZStack {
                         Color.black.ignoresSafeArea()
-                        QRScannerRepresentable { raw in
+                        QRScannerRepresentable(resetToken: scannerResetToken) { raw in
                             handleScan(raw)
                         }
                         .ignoresSafeArea()
 
                         RoundedRectangle(cornerRadius: 20, style: .continuous)
-                            .stroke(Color.white, lineWidth: 2)
+                            .stroke(busy ? SunbeamTheme.online : Color.white, lineWidth: busy ? 2.5 : 2)
                             .frame(width: 220, height: 220)
+                            .opacity(busy ? 0.45 : 1)
+
+                        if busy {
+                            VStack(spacing: 12) {
+                                ProgressView()
+                                    .tint(.white)
+                                    .scaleEffect(1.15)
+                                Text(scanStatus ?? "正在连接主机…")
+                                    .font(.subheadline.weight(.medium))
+                                    .foregroundStyle(.white)
+                                    .multilineTextAlignment(.center)
+                                Button("取消") {
+                                    cancelPairing()
+                                }
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.white.opacity(0.92))
+                                .padding(.horizontal, 16)
+                                .padding(.vertical, 6)
+                                .background(Color.white.opacity(0.18), in: Capsule())
+                            }
+                            .padding(.horizontal, 22)
+                            .padding(.vertical, 18)
+                            .frame(maxWidth: 280)
+                            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                                    .stroke(Color.white.opacity(0.18), lineWidth: 0.6)
+                            )
+                        }
 
                         VStack {
                             Spacer()
-                            if let err = errorMsg {
-                                Text(err)
-                                    .font(.footnote)
-                                    .foregroundStyle(.white)
-                                    .padding(.horizontal, 14)
-                                    .padding(.vertical, 8)
-                                    .background(SunbeamTheme.danger, in: Capsule())
-                                    .padding(.bottom, 8)
+                            if let err = errorMsg, !busy {
+                                VStack(spacing: 10) {
+                                    Text(err)
+                                        .font(.footnote)
+                                        .foregroundStyle(.white)
+                                        .multilineTextAlignment(.center)
+                                        .padding(.horizontal, 14)
+                                        .padding(.vertical, 8)
+                                        .background(SunbeamTheme.danger, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                    HStack(spacing: 10) {
+                                        Button("重新扫码") {
+                                            resumeCameraScan()
+                                        }
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(.white)
+                                        .padding(.horizontal, 14)
+                                        .padding(.vertical, 7)
+                                        .background(Color.white.opacity(0.22), in: Capsule())
+
+                                        Button("改用手动输入") {
+                                            manualMode = true
+                                            errorMsg = nil
+                                        }
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(.black)
+                                        .padding(.horizontal, 14)
+                                        .padding(.vertical, 7)
+                                        .background(Color.white, in: Capsule())
+                                    }
+                                }
+                                .padding(.horizontal, 20)
+                                .padding(.bottom, 10)
                             }
                             VStack(spacing: 4) {
                                 Text("在 Windows 上运行 sunbeam-host.exe")
@@ -1549,6 +1646,13 @@ struct PairScannerSheet: View {
         guard !busy, !scannedOnce else { return }
         guard let payload = PairingPayload.parse(raw) else {
             errorMsg = "非有效的 Sunbeam 配对二维码"
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 1_500_000_000)
+                if !busy && !scannedOnce {
+                    errorMsg = nil
+                    scannerResetToken += 1
+                }
+            }
             return
         }
         let existingIds = model.hosts.map(\.hostId)
@@ -1560,17 +1664,48 @@ struct PairScannerSheet: View {
         scannedOnce = true
         busy = true
         errorMsg = nil
+        scanStatus = "已识别「\(payload.hostName)」· 正在准备探测…"
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-        Task {
+        pairTask?.cancel()
+        pairTask = Task { @MainActor in
             do {
-                try await model.pairFromPayload(payload)
+                try await model.pairFromPayload(payload) { msg in
+                    scanStatus = msg
+                }
+                guard !Task.isCancelled else { return }
+                busy = false
+                scanStatus = nil
                 dismiss()
-            } catch {
-                errorMsg = "配对失败：\(error.localizedDescription)"
+            } catch is CancellationError {
+                busy = false
+                scanStatus = nil
                 scannedOnce = false
+            } catch {
+                guard !Task.isCancelled else { return }
+                errorMsg = "配对失败：\(error.localizedDescription)"
+                scanStatus = nil
+                scannedOnce = false
+                busy = false
             }
-            busy = false
         }
+    }
+
+    private func cancelPairing() {
+        pairTask?.cancel()
+        pairTask = nil
+        busy = false
+        scanStatus = nil
+        scannedOnce = false
+        errorMsg = nil
+        scannerResetToken += 1
+    }
+
+    private func resumeCameraScan() {
+        errorMsg = nil
+        scanStatus = nil
+        scannedOnce = false
+        busy = false
+        scannerResetToken += 1
     }
 
     private func startProbe() {
@@ -1624,7 +1759,12 @@ struct PairScannerSheet: View {
 
 /// 原生 AVFoundation 二维码扫描视图
 struct QRScannerRepresentable: UIViewControllerRepresentable {
+    var resetToken: Int = 0
     let onDetect: (String) -> Void
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(lastResetToken: resetToken)
+    }
 
     func makeUIViewController(context: Context) -> QRScannerViewController {
         let vc = QRScannerViewController()
@@ -1632,7 +1772,20 @@ struct QRScannerRepresentable: UIViewControllerRepresentable {
         return vc
     }
 
-    func updateUIViewController(_ uiViewController: QRScannerViewController, context: Context) {}
+    func updateUIViewController(_ uiViewController: QRScannerViewController, context: Context) {
+        uiViewController.onDetect = onDetect
+        if context.coordinator.lastResetToken != resetToken {
+            context.coordinator.lastResetToken = resetToken
+            uiViewController.resumeScanning()
+        }
+    }
+
+    final class Coordinator {
+        var lastResetToken: Int
+        init(lastResetToken: Int) {
+            self.lastResetToken = lastResetToken
+        }
+    }
 }
 
 final class QRScannerViewController: UIViewController, AVCaptureMetadataOutputObjectsDelegate {
@@ -1742,6 +1895,18 @@ final class QRScannerViewController: UIViewController, AVCaptureMetadataOutputOb
             guard let self else { return }
             if self.session.isRunning {
                 self.session.stopRunning()
+            }
+        }
+    }
+
+    func resumeScanning() {
+        sessionQueue.async { [weak self] in
+            guard let self else { return }
+            DispatchQueue.main.async {
+                self.didEmit = false
+            }
+            if self.configured && !self.session.isRunning {
+                self.session.startRunning()
             }
         }
     }

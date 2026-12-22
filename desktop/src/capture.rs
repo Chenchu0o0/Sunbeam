@@ -50,11 +50,22 @@ pub fn frame_fingerprint(bgra_bytes: &[u8]) -> u64 {
 }
 
 /// 直接使用 SIMD 加速的 jpeg-encoder 编码 BGRA 像素（零 RGB 拷贝）
+#[allow(dead_code)]
 pub fn encode_bgra_to_jpeg(
     bgra: &[u8],
     width: u32,
     height: u32,
     quality: QualityPreset,
+) -> Option<Vec<u8>> {
+    encode_bgra_to_jpeg_with_quality(bgra, width, height, quality.jpeg_quality())
+}
+
+/// 按指定 JPEG 质量（1..=100）编码 BGRA 像素，供跨网自适应降档复用
+pub fn encode_bgra_to_jpeg_with_quality(
+    bgra: &[u8],
+    width: u32,
+    height: u32,
+    jpeg_quality: u8,
 ) -> Option<Vec<u8>> {
     if width == 0
         || height == 0
@@ -68,7 +79,7 @@ pub fn encode_bgra_to_jpeg(
         return None;
     }
     let mut out = Vec::with_capacity(expected / 12);
-    let encoder = jpeg_encoder::Encoder::new(&mut out, quality.jpeg_quality());
+    let encoder = jpeg_encoder::Encoder::new(&mut out, jpeg_quality.clamp(10, 100));
     encoder
         .encode(
             &bgra[..expected],
@@ -88,6 +99,7 @@ mod win_impl {
     use std::path::Path;
     use windows::core::PWSTR;
     use windows::Win32::Foundation::{BOOL, CloseHandle, HWND, LPARAM, RECT};
+    use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
     use windows::Win32::Graphics::Gdi::{
         BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetDC,
         GetDIBits, ReleaseDC, SelectObject, SetBrushOrgEx, SetStretchBltMode, StretchBlt,
@@ -131,9 +143,21 @@ mod win_impl {
         }
     }
 
+    unsafe fn is_window_cloaked(hwnd: HWND) -> bool {
+        let mut cloaked: u32 = 0;
+        let ok = DwmGetWindowAttribute(
+            hwnd,
+            DWMWA_CLOAKED,
+            &mut cloaked as *mut _ as *mut _,
+            std::mem::size_of::<u32>() as u32,
+        )
+        .is_ok();
+        ok && cloaked != 0
+    }
+
     unsafe extern "system" fn enum_windows_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
         let out = &mut *(lparam.0 as *mut Vec<WindowInfo>);
-        if !IsWindowVisible(hwnd).as_bool() || IsIconic(hwnd).as_bool() {
+        if !IsWindowVisible(hwnd).as_bool() || IsIconic(hwnd).as_bool() || is_window_cloaked(hwnd) {
             return BOOL(1);
         }
         let title_len = GetWindowTextLengthW(hwnd);

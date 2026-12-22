@@ -5,6 +5,7 @@ pub const BIN_FRAME_VIDEO: u8 = 0x01;
 pub const BIN_FRAME_PTY_OUT: u8 = 0x02;
 pub const BIN_FRAME_PTY_IN: u8 = 0x03;
 pub const BIN_FRAME_IMAGE_PASTE: u8 = 0x04;
+pub const BIN_FRAME_VIDEO_ACK: u8 = 0x05;
 
 /// 二进制帧头长度: 1 字节类型 + 4 字节大端 session_id
 pub const BIN_HEADER_LEN: usize = 5;
@@ -92,6 +93,34 @@ impl QualityPreset {
     }
 }
 
+/// 根据线路类型（lan / tailscale / custom）与实时 RTT 动态计算采集与编码参数
+/// 返回 (max_width, fps, jpeg_quality)
+pub fn effective_capture_params(quality: QualityPreset, route: &str, rtt_ms: u32) -> (u32, u64, u8) {
+    let is_lan = route.eq_ignore_ascii_case("lan");
+    if is_lan && rtt_ms < 120 {
+        return (quality.max_width(), quality.fps(), quality.jpeg_quality());
+    }
+    if !is_lan && rtt_ms <= 150 {
+        return (
+            quality.max_width(),
+            quality.fps().min(20),
+            quality.jpeg_quality().min(76),
+        );
+    }
+    if rtt_ms <= 350 {
+        return (
+            quality.max_width().min(1440),
+            quality.fps().min(12),
+            quality.jpeg_quality().min(62),
+        );
+    }
+    (
+        quality.max_width().min(1152),
+        quality.fps().min(6),
+        quality.jpeg_quality().min(50),
+    )
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct WindowInfo {
     pub id: String,
@@ -126,9 +155,20 @@ pub enum ClientMessage {
         target: String,
         #[serde(default)]
         quality: QualityPreset,
+        #[serde(default)]
+        route: Option<String>, // "lan" | "tailscale" | "custom"
+        #[serde(default)]
+        flow_control: bool,
     },
     #[serde(rename = "capture.stop")]
     CaptureStop,
+    #[serde(rename = "network.hint")]
+    NetworkHint {
+        #[serde(default)]
+        route: Option<String>,
+        #[serde(default)]
+        rtt_ms: Option<u32>,
+    },
     #[serde(rename = "input.mouse")]
     InputMouse {
         kind: String, // move | move_rel | down | up | click | dblclick | wheel
@@ -228,6 +268,8 @@ pub enum ServerMessage {
         elevated: bool,
         #[serde(default)]
         curtain_enabled: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tailscale_route: Option<String>,
     },
     #[serde(rename = "auth.error")]
     AuthError {
@@ -284,6 +326,10 @@ pub enum ServerMessage {
     },
     Pong {
         ts: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tailscale_route: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        effective_fps: Option<u64>,
     },
 }
 
@@ -345,11 +391,87 @@ mod tests {
         let raw = r#"{"type":"capture.start","target":"desktop:primary","quality":"sharp"}"#;
         let msg: ClientMessage = serde_json::from_str(raw).unwrap();
         match msg {
-            ClientMessage::CaptureStart { target, quality } => {
+            ClientMessage::CaptureStart {
+                target,
+                quality,
+                route,
+                flow_control,
+            } => {
                 assert_eq!(target, TARGET_PRIMARY_DESKTOP);
                 assert_eq!(quality, QualityPreset::Sharp);
+                assert!(route.is_none());
+                assert!(!flow_control);
             }
             _ => panic!("unexpected variant"),
         }
+
+        let raw_v2 = r#"{"type":"capture.start","target":"desktop:primary","quality":"balanced","route":"tailscale","flow_control":true}"#;
+        let msg_v2: ClientMessage = serde_json::from_str(raw_v2).unwrap();
+        match msg_v2 {
+            ClientMessage::CaptureStart {
+                route,
+                flow_control,
+                ..
+            } => {
+                assert_eq!(route.as_deref(), Some("tailscale"));
+                assert!(flow_control);
+            }
+            _ => panic!("unexpected variant"),
+        }
+
+        let hint_raw = r#"{"type":"network.hint","route":"tailscale","rtt_ms":420}"#;
+        let hint: ClientMessage = serde_json::from_str(hint_raw).unwrap();
+        match hint {
+            ClientMessage::NetworkHint { route, rtt_ms } => {
+                assert_eq!(route.as_deref(), Some("tailscale"));
+                assert_eq!(rtt_ms, Some(420));
+            }
+            _ => panic!("unexpected variant"),
+        }
+    }
+
+    #[test]
+    fn effective_capture_params_adapts_to_route_and_rtt() {
+        assert_eq!(
+            effective_capture_params(QualityPreset::Sharp, "lan", 20),
+            (1920, 35, 88)
+        );
+        assert_eq!(
+            effective_capture_params(QualityPreset::Sharp, "tailscale", 90),
+            (1920, 20, 76)
+        );
+        assert_eq!(
+            effective_capture_params(QualityPreset::Ultra, "tailscale", 250),
+            (1440, 12, 62)
+        );
+        assert_eq!(
+            effective_capture_params(QualityPreset::Balanced, "tailscale", 600),
+            (1152, 6, 50)
+        );
+        assert_eq!(
+            effective_capture_params(QualityPreset::Eco, "tailscale", 600),
+            (1152, 6, 50)
+        );
+    }
+
+    #[test]
+    fn server_pong_skips_none_optional_fields() {
+        let p = ServerMessage::Pong {
+            ts: 123,
+            tailscale_route: None,
+            effective_fps: None,
+        };
+        let s = serde_json::to_string(&p).unwrap();
+        assert!(!s.contains("tailscale_route"));
+        assert!(!s.contains("effective_fps"));
+
+        let p2 = ServerMessage::Pong {
+            ts: 123,
+            tailscale_route: Some("relay:hkg".to_string()),
+            effective_fps: Some(12),
+        };
+        let s2 = serde_json::to_string(&p2).unwrap();
+        assert!(s2.contains("relay:hkg"));
+        assert!(s2.contains("\"effective_fps\":12"));
     }
 }

@@ -1,3 +1,4 @@
+use axum::extract::connect_info::ConnectInfo;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::State;
 use axum::http::StatusCode;
@@ -7,16 +8,19 @@ use axum::{Json, Router};
 use futures_util::{SinkExt, StreamExt};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::net::SocketAddr;
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{mpsc, watch, Notify};
 
 use crate::auth::{build_pair_uri, make_paired_device, render_svg_qr, PairingState};
-use crate::capture::{capture_target_bgra, encode_bgra_to_jpeg, frame_fingerprint, list_windows};
-use crate::config::HostConfig;
+use crate::capture::{
+    capture_target_bgra, encode_bgra_to_jpeg_with_quality, frame_fingerprint, list_windows,
+};
+use crate::config::{now_epoch_secs, HostConfig};
 use crate::curtain::CurtainState;
-use crate::discovery::HostAddresses;
+use crate::discovery::{is_tailscale_ipv4, HostAddresses, TailscaleLinkStatus};
 use crate::input::{
     current_cursor_normalized, get_clipboard_text, handle_image_paste, handle_key, handle_mouse,
     handle_text, is_process_elevated, lock_workstation, set_clipboard_text,
@@ -24,9 +28,9 @@ use crate::input::{
 use crate::notifier::Notifier;
 use crate::power::KeepAwakeGuard;
 use crate::protocol::{
-    decode_binary_frame, decode_image_paste_payload, encode_binary_frame, ClientMessage,
-    QualityPreset, ServerMessage, BIN_FRAME_IMAGE_PASTE, BIN_FRAME_PTY_IN, BIN_FRAME_PTY_OUT,
-    BIN_FRAME_VIDEO,
+    decode_binary_frame, decode_image_paste_payload, effective_capture_params, encode_binary_frame,
+    ClientMessage, QualityPreset, ServerMessage, BIN_FRAME_IMAGE_PASTE, BIN_FRAME_PTY_IN,
+    BIN_FRAME_PTY_OUT, BIN_FRAME_VIDEO, BIN_FRAME_VIDEO_ACK,
 };
 use crate::pty::PtyManager;
 
@@ -35,6 +39,7 @@ pub struct AppState {
     pub config: Arc<Mutex<HostConfig>>,
     pub pairing: Arc<Mutex<PairingState>>,
     pub addresses: Arc<Mutex<HostAddresses>>,
+    pub tailscale_status: Arc<Mutex<TailscaleLinkStatus>>,
     pub power: Arc<KeepAwakeGuard>,
     pub curtain: Arc<CurtainState>,
     pub pty: Arc<PtyManager>,
@@ -141,6 +146,7 @@ async fn health_handler(State(state): State<AppState>) -> Json<HealthResponse> {
 async fn info_handler(State(state): State<AppState>) -> Json<serde_json::Value> {
     let cfg = state.config.lock().unwrap();
     let addrs = state.addresses.lock().unwrap();
+    let ts = state.tailscale_status.lock().unwrap();
     Json(serde_json::json!({
         "host_id": cfg.host_id,
         "host_name": cfg.host_name,
@@ -149,6 +155,8 @@ async fn info_handler(State(state): State<AppState>) -> Json<serde_json::Value> 
         "fingerprint": cfg.cert_fingerprint,
         "lan_ips": addrs.lan_ips,
         "tailscale_ip": addrs.tailscale_ip,
+        "tailscale_running": ts.running,
+        "tailscale_relay": ts.self_relay,
     }))
 }
 
@@ -198,19 +206,44 @@ async fn pair_claim_handler(
 
 async fn ws_handler(
     ws: WebSocketUpgrade,
+    ConnectInfo(peer_addr): ConnectInfo<SocketAddr>,
     State(state): State<AppState>,
 ) -> impl IntoResponse {
-    ws.on_upgrade(move |socket| handle_ws(socket, state))
+    ws.on_upgrade(move |socket| handle_ws(socket, state, peer_addr))
 }
 
 #[derive(Clone)]
 struct CaptureConfig {
     target: String,
     quality: QualityPreset,
+    route: String,
+    flow_control: bool,
     revision: u64,
 }
 
-async fn handle_ws(socket: WebSocket, state: AppState) {
+fn infer_route_from_peer(peer_addr: SocketAddr) -> String {
+    match peer_addr.ip() {
+        std::net::IpAddr::V4(v4) if is_tailscale_ipv4(v4) => "tailscale".to_string(),
+        std::net::IpAddr::V4(v4) if v4.is_private() || v4.is_loopback() => "lan".to_string(),
+        _ => "custom".to_string(),
+    }
+}
+
+fn tailscale_route_for_peer(state: &AppState, peer_addr: SocketAddr, route_hint: Option<&str>) -> Option<String> {
+    let ip_str = peer_addr.ip().to_string();
+    let is_ts_peer = match peer_addr.ip() {
+        std::net::IpAddr::V4(v4) => is_tailscale_ipv4(v4),
+        _ => false,
+    };
+    let is_non_lan = route_hint.map(|r| !r.eq_ignore_ascii_case("lan")).unwrap_or(false);
+    if !is_ts_peer && !is_non_lan {
+        return None;
+    }
+    let ts = state.tailscale_status.lock().unwrap();
+    ts.route_for_ip(&ip_str)
+}
+
+async fn handle_ws(socket: WebSocket, state: AppState, peer_addr: SocketAddr) {
     let (mut ws_tx, mut ws_rx) = socket.split();
     let (out_tx, mut out_rx) = mpsc::channel::<Message>(128);
     let (video_tx, mut video_rx) = watch::channel::<Option<Vec<u8>>>(None);
@@ -250,12 +283,25 @@ async fn handle_ws(socket: WebSocket, state: AppState) {
     let mut last_frame_hash: u64 = 0;
     let mut last_capture_revision: u64 = 0;
     let last_uipi_warn: Arc<Mutex<Option<std::time::Instant>>> = Arc::new(Mutex::new(None));
+    let default_route = infer_route_from_peer(peer_addr);
+    let rtt_ms = Arc::new(AtomicU32::new(if default_route == "lan" { 20 } else { 150 }));
+    let sent_frame_id = Arc::new(AtomicU32::new(0));
+    let acked_frame_id = Arc::new(AtomicU32::new(0));
+    let last_frame_sent_ms = Arc::new(AtomicU64::new(0));
+    let ack_notify = Arc::new(Notify::new());
+    let current_effective_fps = Arc::new(AtomicU64::new(0));
 
-    // 后台画面采集任务（精准帧间隔补偿 + 单次阻塞任务内完成缩放/指纹/SIMD编码）
+    // 后台画面采集任务（精准帧间隔补偿 + 帧在途 ACK 流控 + 跨网 RTT 自适应降档）
     let cap_cfg_task = capture_cfg.clone();
     let out_tx_cap = out_tx.clone();
     let video_tx_cap = video_tx.clone();
     let paused_cap = state.paused.clone();
+    let rtt_cap = rtt_ms.clone();
+    let sent_cap = sent_frame_id.clone();
+    let acked_cap = acked_frame_id.clone();
+    let last_sent_cap = last_frame_sent_ms.clone();
+    let ack_notify_cap = ack_notify.clone();
+    let eff_fps_cap = current_effective_fps.clone();
     let capture_task = tokio::spawn(async move {
         let mut cursor_tick = 0u32;
         loop {
@@ -269,9 +315,34 @@ async fn handle_ws(socket: WebSocket, state: AppState) {
                 tokio::time::sleep(Duration::from_millis(200)).await;
                 continue;
             }
-            let frame_interval = Duration::from_millis((1000 / cfg.quality.fps().max(1)).max(16));
+            let cur_rtt = rtt_cap.load(Ordering::Relaxed);
+            let (max_width, eff_fps, jpeg_q) =
+                effective_capture_params(cfg.quality, &cfg.route, cur_rtt);
+            eff_fps_cap.store(eff_fps, Ordering::Relaxed);
+
+            // 若客户端启用流控，限制在途帧数防止弱网/中继队头阻塞导致 9999ms
+            if cfg.flow_control {
+                let max_in_flight = if cfg.route.eq_ignore_ascii_case("lan") && cur_rtt < 120 {
+                    2u32
+                } else {
+                    1u32
+                };
+                let sent = sent_cap.load(Ordering::Relaxed);
+                let acked = acked_cap.load(Ordering::Relaxed);
+                let in_flight = sent.wrapping_sub(acked);
+                let now_ms = now_epoch_ms();
+                let last_ms = last_sent_cap.load(Ordering::Relaxed);
+                if in_flight >= max_in_flight && now_ms.saturating_sub(last_ms) < 1500 {
+                    tokio::select! {
+                        _ = ack_notify_cap.notified() => {},
+                        _ = tokio::time::sleep(Duration::from_millis(80)) => {},
+                    }
+                    continue;
+                }
+            }
+
+            let frame_interval = Duration::from_millis((1000 / eff_fps.max(1)).max(16));
             let target = cfg.target.clone();
-            let quality = cfg.quality;
             let force_push = cfg.revision != last_capture_revision;
             if force_push {
                 last_capture_revision = cfg.revision;
@@ -280,11 +351,11 @@ async fn handle_ws(socket: WebSocket, state: AppState) {
             let prev_hash = last_frame_hash;
 
             let capture_res = tokio::task::spawn_blocking(move || {
-                let (bgra, w, h) = capture_target_bgra(&target, quality.max_width())?;
+                let (bgra, w, h) = capture_target_bgra(&target, max_width)?;
                 let hash = frame_fingerprint(&bgra);
                 let cursor = current_cursor_normalized(Some(&target));
                 let jpeg = if hash != prev_hash {
-                    encode_bgra_to_jpeg(&bgra, w, h, quality)
+                    encode_bgra_to_jpeg_with_quality(&bgra, w, h, jpeg_q)
                 } else {
                     None
                 };
@@ -298,7 +369,9 @@ async fn handle_ws(socket: WebSocket, state: AppState) {
                 if hash != last_frame_hash {
                     last_frame_hash = hash;
                     if let Some(jpeg) = jpeg_opt {
-                        let bin = encode_binary_frame(BIN_FRAME_VIDEO, 0, &jpeg);
+                        let frame_id = sent_cap.fetch_add(1, Ordering::Relaxed).wrapping_add(1);
+                        last_sent_cap.store(now_epoch_ms(), Ordering::Relaxed);
+                        let bin = encode_binary_frame(BIN_FRAME_VIDEO, frame_id, &jpeg);
                         let _ = video_tx_cap.send(Some(bin));
                     }
                 }
@@ -341,10 +414,18 @@ async fn handle_ws(socket: WebSocket, state: AppState) {
                 match msg {
                     Message::Close(_) => break,
                     Message::Binary(bytes) if authed => {
-                        if state.paused.load(Ordering::Relaxed) {
-                            continue;
-                        }
                         if let Some((frame_type, sid, payload)) = decode_binary_frame(&bytes) {
+                            if frame_type == BIN_FRAME_VIDEO_ACK {
+                                let cur = acked_frame_id.load(Ordering::Relaxed);
+                                if (sid.wrapping_sub(cur) as i32) > 0 {
+                                    acked_frame_id.store(sid, Ordering::Relaxed);
+                                    ack_notify.notify_one();
+                                }
+                                continue;
+                            }
+                            if state.paused.load(Ordering::Relaxed) {
+                                continue;
+                            }
                             match frame_type {
                                 BIN_FRAME_PTY_IN => {
                                     let _ = state.pty.write_input(sid, payload);
@@ -421,6 +502,7 @@ async fn handle_ws(socket: WebSocket, state: AppState) {
                                 tracing::info!("已认证移动端接入: {:?}", device_name);
                                 let cfg = state.config.lock().unwrap().clone();
                                 let addrs = state.addresses.lock().unwrap().clone();
+                                let ts_route = tailscale_route_for_peer(&state, peer_addr, Some(&default_route));
                                 send_json(&out_tx, &ServerMessage::AuthOk {
                                     host_id: cfg.host_id,
                                     host_name: cfg.host_name,
@@ -433,6 +515,7 @@ async fn handle_ws(socket: WebSocket, state: AppState) {
                                     tailscale_ip: addrs.tailscale_ip,
                                     elevated: is_process_elevated(),
                                     curtain_enabled: state.curtain.is_enabled(),
+                                    tailscale_route: ts_route,
                                 }).await;
                                 let windows = tokio::task::spawn_blocking(list_windows).await.unwrap_or_default();
                                 send_json(&out_tx, &ServerMessage::WindowListResult { windows }).await;
@@ -443,22 +526,68 @@ async fn handle_ws(socket: WebSocket, state: AppState) {
                                 break;
                             }
                             ClientMessage::Ping { ts } => {
-                                send_json(&out_tx, &ServerMessage::Pong { ts }).await;
+                                let route_hint = capture_cfg
+                                    .lock()
+                                    .unwrap()
+                                    .as_ref()
+                                    .map(|c| c.route.clone());
+                                let ts_route = tailscale_route_for_peer(
+                                    &state,
+                                    peer_addr,
+                                    route_hint.as_deref().or(Some(&default_route)),
+                                );
+                                let fps_val = current_effective_fps.load(Ordering::Relaxed);
+                                send_json(
+                                    &out_tx,
+                                    &ServerMessage::Pong {
+                                        ts,
+                                        tailscale_route: ts_route,
+                                        effective_fps: if fps_val > 0 { Some(fps_val) } else { None },
+                                    },
+                                )
+                                .await;
                             }
                             ClientMessage::WindowList => {
                                 let windows = tokio::task::spawn_blocking(list_windows).await.unwrap_or_default();
                                 send_json(&out_tx, &ServerMessage::WindowListResult { windows }).await;
                             }
-                            ClientMessage::CaptureStart { target, quality } => {
+                            ClientMessage::CaptureStart {
+                                target,
+                                quality,
+                                route,
+                                flow_control,
+                            } => {
                                 capture_revision = capture_revision.wrapping_add(1);
+                                let resolved_route = route
+                                    .map(|r| r.trim().to_ascii_lowercase())
+                                    .filter(|r| !r.is_empty())
+                                    .unwrap_or_else(|| default_route.clone());
                                 *capture_cfg.lock().unwrap() = Some(CaptureConfig {
                                     target,
                                     quality,
+                                    route: resolved_route,
+                                    flow_control,
                                     revision: capture_revision,
                                 });
+                                let cur_sent = sent_frame_id.load(Ordering::Relaxed);
+                                acked_frame_id.store(cur_sent, Ordering::Relaxed);
+                                ack_notify.notify_one();
                             }
                             ClientMessage::CaptureStop => {
                                 *capture_cfg.lock().unwrap() = None;
+                            }
+                            ClientMessage::NetworkHint { route, rtt_ms: hint_rtt } => {
+                                if let Some(r) = hint_rtt {
+                                    rtt_ms.store(r, Ordering::Relaxed);
+                                }
+                                if let Some(rt) = route {
+                                    let clean = rt.trim().to_ascii_lowercase();
+                                    if !clean.is_empty() {
+                                        if let Some(cfg) = capture_cfg.lock().unwrap().as_mut() {
+                                            cfg.route = clean;
+                                        }
+                                    }
+                                }
                             }
                             ClientMessage::InputMouse { kind, target, nx, ny, dx, dy, button, delta } => {
                                 if state.paused.load(Ordering::Relaxed) {
@@ -602,17 +731,21 @@ async fn handle_ws(socket: WebSocket, state: AppState) {
                             }
                             ClientMessage::CurtainSet { enabled } => {
                                 state.curtain.set_enabled(enabled);
-                                tokio::time::sleep(Duration::from_millis(50)).await;
-                                let actual = state.curtain.is_enabled();
-                                tracing::info!("隐私幕布实际状态: {}", if actual { "开启" } else { "关闭" });
-                                let paired_count = state.config.lock().unwrap().paired_devices.len();
-                                send_json(&out_tx, &ServerMessage::HostStatus {
-                                    keep_awake: state.power.is_enabled(),
-                                    paused: state.paused.load(Ordering::Relaxed),
-                                    elevated: is_process_elevated(),
-                                    paired_count,
-                                    curtain_enabled: actual,
-                                }).await;
+                                let tx = out_tx.clone();
+                                let st = state.clone();
+                                tokio::spawn(async move {
+                                    tokio::time::sleep(Duration::from_millis(60)).await;
+                                    let actual = st.curtain.is_enabled();
+                                    tracing::info!("隐私幕布实际状态: {}", if actual { "开启" } else { "关闭" });
+                                    let paired_count = st.config.lock().unwrap().paired_devices.len();
+                                    send_json(&tx, &ServerMessage::HostStatus {
+                                        keep_awake: st.power.is_enabled(),
+                                        paused: st.paused.load(Ordering::Relaxed),
+                                        elevated: is_process_elevated(),
+                                        paired_count,
+                                        curtain_enabled: actual,
+                                    }).await;
+                                });
                             }
                             ClientMessage::NotifyConfig { bark_url, ntfy_url, idle_secs } => {
                                 {
@@ -690,4 +823,11 @@ async fn send_json(tx: &mpsc::Sender<Message>, msg: &ServerMessage) {
     if let Ok(text) = serde_json::to_string(msg) {
         let _ = tx.send(Message::Text(text)).await;
     }
+}
+
+fn now_epoch_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or_else(|_| now_epoch_secs().saturating_mul(1000))
 }

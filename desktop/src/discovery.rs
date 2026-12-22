@@ -1,6 +1,98 @@
 use mdns_sd::{ServiceDaemon, ServiceInfo};
+use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, UdpSocket};
 use std::process::Command;
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TailscaleLinkStatus {
+    pub running: bool,
+    pub self_relay: Option<String>,
+    /// peer Tailscale IPv4 -> "direct" 或 "relay:<region>"
+    pub peer_routes: HashMap<String, String>,
+}
+
+impl TailscaleLinkStatus {
+    pub fn route_for_ip(&self, ip: &str) -> Option<String> {
+        if !self.running {
+            return Some("stopped".to_string());
+        }
+        if let Some(route) = self.peer_routes.get(ip) {
+            return Some(route.clone());
+        }
+        self.self_relay.as_ref().map(|r| format!("relay:{r}"))
+    }
+}
+
+pub fn parse_tailscale_status_json(raw: &str) -> TailscaleLinkStatus {
+    let Ok(val) = serde_json::from_str::<serde_json::Value>(raw) else {
+        return TailscaleLinkStatus::default();
+    };
+    let running = val
+        .get("BackendState")
+        .and_then(|v| v.as_str())
+        .map(|s| s == "Running")
+        .unwrap_or(false);
+    let self_relay = val
+        .get("Self")
+        .and_then(|v| v.get("Relay"))
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToString::to_string);
+
+    let mut peer_routes = HashMap::new();
+    if let Some(peers) = val.get("Peer").and_then(|v| v.as_object()) {
+        for peer in peers.values() {
+            let cur_addr = peer
+                .get("CurAddr")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .unwrap_or("");
+            let relay = peer
+                .get("Relay")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .unwrap_or("");
+            let route = if !cur_addr.is_empty() {
+                Some("direct".to_string())
+            } else if !relay.is_empty() {
+                Some(format!("relay:{relay}"))
+            } else {
+                None
+            };
+            let Some(route) = route else {
+                continue;
+            };
+            if let Some(ips) = peer.get("TailscaleIPs").and_then(|v| v.as_array()) {
+                for ip_val in ips {
+                    if let Some(ip_str) = ip_val.as_str() {
+                        if ip_str.parse::<Ipv4Addr>().is_ok() {
+                            peer_routes.insert(ip_str.to_string(), route.clone());
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    TailscaleLinkStatus {
+        running,
+        self_relay,
+        peer_routes,
+    }
+}
+
+/// 探测本机 Tailscale 运行状态及各对端直连/中继路由
+pub fn detect_tailscale_status() -> TailscaleLinkStatus {
+    let Ok(output) = Command::new("tailscale").args(["status", "--json"]).output() else {
+        return TailscaleLinkStatus::default();
+    };
+    if !output.status.success() {
+        return TailscaleLinkStatus::default();
+    }
+    let text = String::from_utf8_lossy(&output.stdout);
+    parse_tailscale_status_json(&text)
+}
 
 #[derive(Debug, Clone, Default)]
 pub struct HostAddresses {
@@ -158,5 +250,35 @@ mod tests {
         assert!(!is_lan_ipv4(Ipv4Addr::new(127, 0, 0, 1)));
         assert!(!is_lan_ipv4(Ipv4Addr::new(169, 254, 1, 2)));
         assert!(!is_lan_ipv4(Ipv4Addr::new(100, 80, 1, 2)));
+    }
+
+    #[test]
+    fn parse_tailscale_status_running_and_stopped() {
+        let running_json = r#"{
+            "BackendState": "Running",
+            "Self": { "Relay": "hkg" },
+            "Peer": {
+                "p1": {
+                    "TailscaleIPs": ["100.85.181.3", "fd7a::1"],
+                    "CurAddr": "183.1.2.3:41641",
+                    "Relay": "hkg"
+                },
+                "p2": {
+                    "TailscaleIPs": ["100.85.181.9"],
+                    "CurAddr": "",
+                    "Relay": "sfo"
+                }
+            }
+        }"#;
+        let st = parse_tailscale_status_json(running_json);
+        assert!(st.running);
+        assert_eq!(st.route_for_ip("100.85.181.3").as_deref(), Some("direct"));
+        assert_eq!(st.route_for_ip("100.85.181.9").as_deref(), Some("relay:sfo"));
+        assert_eq!(st.route_for_ip("100.99.0.1").as_deref(), Some("relay:hkg"));
+
+        let stopped_json = r#"{ "BackendState": "Stopped", "Self": { "Relay": "" } }"#;
+        let st2 = parse_tailscale_status_json(stopped_json);
+        assert!(!st2.running);
+        assert_eq!(st2.route_for_ip("100.85.181.3").as_deref(), Some("stopped"));
     }
 }

@@ -194,6 +194,7 @@ struct RemoteDesktopView: View {
         }
         .onChange(of: scenePhase) { _, newPhase in
             if newPhase == .background {
+                model.handleAppEnteredBackground()
                 entitlement.lockIfNeeded()
             } else if newPhase == .active {
                 model.handleAppBecameActive()
@@ -279,7 +280,7 @@ struct RemoteDesktopView: View {
                                 if let rtt = model.rttMs, model.phase == .connected {
                                     Text("\(rtt)ms")
                                         .font(.system(size: 10.5, weight: .medium, design: .monospaced))
-                                        .foregroundStyle(SunbeamTheme.secondary)
+                                        .foregroundStyle(rttColor(for: rtt))
                                 }
                                 Image(systemName: "chevron.down")
                                     .font(.system(size: 9.5, weight: .medium))
@@ -489,6 +490,12 @@ struct RemoteDesktopView: View {
         case .connecting, .reconnecting: return .orange
         case .disconnected, .failed: return SunbeamTheme.danger
         }
+    }
+
+    private func rttColor(for rtt: Int) -> Color {
+        if rtt < 80 { return SunbeamTheme.online }
+        if rtt <= 250 { return .orange }
+        return SunbeamTheme.danger
     }
 
     private func topIcon(_ name: String, active: Bool, showDot: Bool = false, action: @escaping () -> Void) -> some View {
