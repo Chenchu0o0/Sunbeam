@@ -136,6 +136,41 @@ enum ConnectionPhase: Equatable {
     case failed(String)
 }
 
+/// 独立后台帧解码器（非 MainActor 隔离，最新帧覆盖，避免主线程解码卡顿与 Xcode 16 并发报错）
+private final class BackgroundFrameDecoder: @unchecked Sendable {
+    private let queue = DispatchQueue(label: "com.sunbeam.frame.decode", qos: .userInteractive)
+    private let lock = NSLock()
+    private var pendingData: Data?
+    private var isRunning = false
+
+    func enqueue(_ payload: Data, onDecoded: @escaping @Sendable (UIImage) -> Void) {
+        lock.lock()
+        pendingData = payload
+        let shouldStart = !isRunning
+        if shouldStart { isRunning = true }
+        lock.unlock()
+        guard shouldStart else { return }
+
+        queue.async { [weak self] in
+            while let self {
+                self.lock.lock()
+                guard let raw = self.pendingData else {
+                    self.isRunning = false
+                    self.lock.unlock()
+                    return
+                }
+                self.pendingData = nil
+                self.lock.unlock()
+
+                if let img = UIImage(data: raw) {
+                    let prepared = img.preparingForDisplay() ?? img
+                    onDecoded(prepared)
+                }
+            }
+        }
+    }
+}
+
 /// 核心状态与直连引擎（已加固：NWConnection 持有去重、安全 NSNumber 解包、延后 mDNS 启动）
 @MainActor
 final class SunbeamModel: ObservableObject {
@@ -184,10 +219,7 @@ final class SunbeamModel: ObservableObject {
     private var mdnsBrowser: NWBrowser?
     private var activeProbes: [String: NWConnection] = [:]
 
-    private let frameDecodeQueue = DispatchQueue(label: "com.sunbeam.frame.decode", qos: .userInteractive)
-    private let decodeLock = NSLock()
-    private var pendingFrameData: Data?
-    private var isDecodingFrame = false
+    private let frameDecoder = BackgroundFrameDecoder()
 
     private var pathMonitor: NWPathMonitor?
     private var lastNetworkSignature: String = ""
@@ -418,7 +450,8 @@ final class SunbeamModel: ObservableObject {
         pathDebounceTask?.cancel()
         pathDebounceTask = Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: 800_000_000)
-            guard let self, !Task.isCancelled, !self.manualDisconnect, let latest = self.activeProfile ?? Optional(profile) else { return }
+            guard let self, !Task.isCancelled, !self.manualDisconnect else { return }
+            let latest = self.activeProfile ?? profile
             switch self.phase {
             case .reconnecting, .failed, .disconnected:
                 await self.connectHost(latest)
@@ -541,7 +574,7 @@ final class SunbeamModel: ObservableObject {
             throw NSError(domain: "Sunbeam", code: -3, userInfo: [NSLocalizedDescriptionKey: "跨网远程配对需升级 Sunbeam Premium"])
         }
 
-        await onProgress?("已识别「\(payload.hostName)」· 正在并行探测 \(targetCandidates.count) 个地址…")
+        onProgress?("已识别「\(payload.hostName)」· 正在并行探测 \(targetCandidates.count) 个地址…")
         try Task.checkCancellation()
 
         var failedDiags: [RouteDiagnostic] = []
@@ -580,7 +613,7 @@ final class SunbeamModel: ObservableObject {
         }
 
         let rttLabel = best.rttMs.map { " · \($0)ms" } ?? ""
-        await onProgress?("已连上 \(best.endpoint.kind.rawValue)（\(best.endpoint.address)\(rttLabel)），正在核对指纹并完成配对…")
+        onProgress?("已连上 \(best.endpoint.kind.rawValue)（\(best.endpoint.address)\(rttLabel)），正在核对指纹并完成配对…")
 
         let profile = try await claimPairing(
             address: best.endpoint.address,
@@ -589,7 +622,7 @@ final class SunbeamModel: ObservableObject {
             expectedFingerprint: payload.fingerprint
         )
         try Task.checkCancellation()
-        await onProgress?("配对成功，正在建立加密画面通道…")
+        onProgress?("配对成功，正在建立加密画面通道…")
         await connectHost(profile)
     }
 
@@ -968,34 +1001,9 @@ final class SunbeamModel: ObservableObject {
     }
 
     private func enqueueFrameDecode(_ payload: Data) {
-        decodeLock.lock()
-        pendingFrameData = payload
-        let shouldStart = !isDecodingFrame
-        if shouldStart {
-            isDecodingFrame = true
-        }
-        decodeLock.unlock()
-        guard shouldStart else { return }
-
-        frameDecodeQueue.async { [weak self] in
-            while let self {
-                self.decodeLock.lock()
-                guard let raw = self.pendingFrameData else {
-                    self.isDecodingFrame = false
-                    self.decodeLock.unlock()
-                    return
-                }
-                self.pendingFrameData = nil
-                self.decodeLock.unlock()
-
-                let decoded = UIImage(data: raw).map { img in
-                    img.preparingForDisplay() ?? img
-                }
-                if let decoded {
-                    Task { @MainActor [weak self] in
-                        self?.latestFrame = decoded
-                    }
-                }
+        frameDecoder.enqueue(payload) { [weak self] decoded in
+            Task { @MainActor [weak self] in
+                self?.latestFrame = decoded
             }
         }
     }
