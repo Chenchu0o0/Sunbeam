@@ -14,11 +14,12 @@ enum SunbeamTheme {
     static let cancelSurface = Color(red: 0.34, green: 0.09, blue: 0.11)  // 上滑取消深绛红
 }
 
-/// Sunbeam 品牌标：白底三道 -30° 圆角斜切光束
+/// Sunbeam 品牌标：白底三道 -30° 圆角斜切光束（可选优雅扫光动画）
 struct SunbeamBrandMark: View {
     var size: CGFloat = 29
+    var animatedShimmer: Bool = false
 
-    var body: some View {
+    private var markCore: some View {
         ZStack {
             RoundedRectangle(cornerRadius: size * 0.24, style: .continuous)
                 .fill(SunbeamTheme.surface)
@@ -49,6 +50,46 @@ struct SunbeamBrandMark: View {
                 .frame(width: size * 0.56)
             }
             .rotationEffect(.degrees(-30))
+        }
+    }
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: size * 0.24, style: .continuous)
+        Group {
+            if animatedShimmer {
+                TimelineView(.animation(minimumInterval: 1.0 / 60.0)) { timeline in
+                    let period = 3.4
+                    let active = 1.15
+                    let t = timeline.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: period)
+                    let raw = t < active ? (t / active) : 1.0
+                    let eased = raw * raw * (3.0 - 2.0 * raw)
+                    let progress = -1.2 + eased * 2.4
+                    let bandOpacity = t < active ? 1.0 : 0.0
+
+                    markCore
+                        .overlay(
+                            LinearGradient(
+                                stops: [
+                                    .init(color: .clear, location: 0.0),
+                                    .init(color: Color.white.opacity(0.72), location: 0.45),
+                                    .init(color: Color.white.opacity(0.92), location: 0.5),
+                                    .init(color: Color.white.opacity(0.72), location: 0.55),
+                                    .init(color: .clear, location: 1.0),
+                                ],
+                                startPoint: .leading,
+                                endPoint: .trailing
+                            )
+                            .frame(width: size * 0.72, height: size * 2.0)
+                            .rotationEffect(.degrees(-30))
+                            .offset(x: progress * size * 1.15, y: -progress * size * 0.35)
+                            .opacity(bandOpacity)
+                        )
+                        .clipShape(shape)
+                        .shadow(color: Color.black.opacity(0.06), radius: 14, x: 0, y: 6)
+                }
+            } else {
+                markCore
+            }
         }
         .frame(width: size, height: size)
         .accessibilityHidden(true)

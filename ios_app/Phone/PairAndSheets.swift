@@ -1447,7 +1447,19 @@ struct PairScannerSheet: View {
     let onRequirePremium: () -> Void
     @Environment(\.dismiss) private var dismiss
 
-    @State private var manualMode = false
+    @State private var manualMode: Bool
+
+    init(
+        model: SunbeamModel,
+        entitlement: EntitlementManager,
+        initialManualMode: Bool = false,
+        onRequirePremium: @escaping () -> Void
+    ) {
+        self.model = model
+        self.entitlement = entitlement
+        self.onRequirePremium = onRequirePremium
+        _manualMode = State(initialValue: initialManualMode)
+    }
     @State private var address = ""
     @State private var port = "9420"
     @State private var pin = ""

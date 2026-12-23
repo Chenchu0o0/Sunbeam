@@ -21,6 +21,7 @@ private enum ActiveSheet: String, Identifiable {
     case history
     case settings
     case pair
+    case pairManual
     case draftEditor
     case terminal
     case imageUpload
@@ -126,6 +127,17 @@ struct RemoteDesktopView: View {
                 PairScannerSheet(
                     model: model,
                     entitlement: entitlement,
+                    onRequirePremium: {
+                        pendingSheetAfterDismiss = .subscription
+                        activeSheet = nil
+                    }
+                )
+                .presentationDetents([.large])
+            case .pairManual:
+                PairScannerSheet(
+                    model: model,
+                    entitlement: entitlement,
+                    initialManualMode: true,
                     onRequirePremium: {
                         pendingSheetAfterDismiss = .subscription
                         activeSheet = nil
@@ -406,9 +418,11 @@ struct RemoteDesktopView: View {
         }
     }
 
-    // MARK: - 未连接首页
+    // MARK: - 未连接首页（iOS 原生极简质感 · 光影品牌标 + 2×2 轻卡片）
     private var unpairedHome: some View {
-        ZStack {
+        let hasDraft = !model.draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+
+        return ZStack {
             SunbeamBackdrop().ignoresSafeArea()
 
             VStack(alignment: .leading, spacing: 0) {
@@ -422,66 +436,179 @@ struct RemoteDesktopView: View {
                 .padding(.horizontal, 16)
                 .padding(.top, 6)
 
-                Spacer()
+                Spacer(minLength: 24)
 
-                VStack(alignment: .leading, spacing: 20) {
-                    SunbeamBrandMark(size: 56)
+                VStack(spacing: 16) {
+                    SunbeamBrandMark(size: 72, animatedShimmer: true)
 
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("连接你的电脑")
-                            .font(.system(size: 32, weight: .semibold, design: .rounded))
-                            .tracking(-0.5)
-                            .foregroundStyle(SunbeamTheme.ink)
+                    Text("连接你的电脑")
+                        .font(.system(size: 28, weight: .semibold, design: .rounded))
+                        .tracking(-0.5)
+                        .foregroundStyle(SunbeamTheme.ink)
+                }
+                .frame(maxWidth: .infinity)
 
-                        Text("局域网与 Tailscale 点对点加密直连，离开书桌也能精准操控桌面与终端。")
-                            .font(.subheadline)
-                            .foregroundStyle(SunbeamTheme.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 24)
+
+                VStack(spacing: 12) {
+                    if let nearby = model.discovered.first {
+                        Button {
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            activeSheet = .pairManual
+                        } label: {
+                            HStack(spacing: 12) {
+                                Image(systemName: "desktopcomputer")
+                                    .font(.system(size: 16, weight: .medium))
+                                    .foregroundStyle(SunbeamTheme.ink)
+                                    .frame(width: 34, height: 34)
+                                    .background(SunbeamTheme.subtleFill, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(nearby.name)
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(SunbeamTheme.ink)
+                                        .lineLimit(1)
+                                    Text("\(nearby.address):\(nearby.port)")
+                                        .font(.system(size: 11.5, design: .monospaced))
+                                        .foregroundStyle(SunbeamTheme.secondary)
+                                        .lineLimit(1)
+                                }
+
+                                Spacer()
+
+                                Image(systemName: "chevron.right")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(SunbeamTheme.secondary.opacity(0.6))
+                            }
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 12)
+                            .background(SunbeamTheme.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                                    .stroke(SunbeamTheme.hairline, lineWidth: 0.5)
+                            )
+                            .shadow(color: Color.black.opacity(0.03), radius: 10, x: 0, y: 4)
+                        }
+                        .buttonStyle(.plain)
                     }
 
-                    VStack(spacing: 10) {
-                        if !model.hosts.isEmpty {
-                            ForEach(model.hosts) { h in
-                                Button {
-                                    Task { await model.connectHost(h) }
-                                } label: {
-                                    HStack {
-                                        Spacer()
-                                        Label("直连 \(h.displayName)", systemImage: "desktopcomputer")
-                                        Spacer()
-                                    }
-                                }
-                                .buttonStyle(SunbeamButtonStyle(primary: true))
-                            }
+                    LazyVGrid(
+                        columns: [
+                            GridItem(.flexible(), spacing: 12),
+                            GridItem(.flexible(), spacing: 12),
+                        ],
+                        spacing: 12
+                    ) {
+                        homeTile(icon: "qrcode.viewfinder", title: "扫描配对") {
+                            activeSheet = .pair
+                        }
+                        homeTile(icon: "globe", title: "跨网向导") {
+                            activeSheet = .remoteGuide
+                        }
+                        homeTile(icon: "square.and.pencil", title: "离线草稿", showDot: hasDraft) {
+                            activeSheet = .draftEditor
+                        }
+                        homeTile(icon: "clock.arrow.circlepath", title: "发送历史") {
+                            activeSheet = .history
+                        }
+                    }
+                }
+                .padding(.horizontal, 20)
+
+                Spacer(minLength: 20)
+
+                VStack(spacing: 10) {
+                    if !model.hosts.isEmpty {
+                        ForEach(model.hosts) { h in
                             Button {
-                                activeSheet = .deviceShelf
+                                Task { await model.connectHost(h) }
                             } label: {
                                 HStack {
                                     Spacer()
-                                    Text("管理 \(model.hosts.count) 台已配对电脑")
-                                    Spacer()
-                                }
-                            }
-                            .buttonStyle(SunbeamButtonStyle(primary: false, compact: true))
-                        } else {
-                            Button {
-                                activeSheet = .pair
-                            } label: {
-                                HStack {
-                                    Spacer()
-                                    Label("扫描配对码", systemImage: "qrcode.viewfinder")
+                                    Label("直连 \(h.displayName)", systemImage: "desktopcomputer")
                                     Spacer()
                                 }
                             }
                             .buttonStyle(SunbeamButtonStyle(primary: true))
                         }
+                        Button {
+                            activeSheet = .deviceShelf
+                        } label: {
+                            HStack {
+                                Spacer()
+                                Text("管理 \(model.hosts.count) 台已配对电脑")
+                                Spacer()
+                            }
+                        }
+                        .buttonStyle(SunbeamButtonStyle(primary: false, compact: true))
+                    } else {
+                        Button {
+                            activeSheet = .pair
+                        } label: {
+                            HStack {
+                                Spacer()
+                                Label("扫描配对码", systemImage: "qrcode.viewfinder")
+                                Spacer()
+                            }
+                        }
+                        .buttonStyle(SunbeamButtonStyle(primary: true))
+
+                        Button {
+                            activeSheet = .pairManual
+                        } label: {
+                            HStack {
+                                Spacer()
+                                Text("手动连接")
+                                Spacer()
+                            }
+                        }
+                        .buttonStyle(SunbeamButtonStyle(primary: false, compact: true))
                     }
-                    .padding(.top, 4)
                 }
-                .padding(.horizontal, 24)
-                .padding(.bottom, 36)
+                .padding(.horizontal, 20)
+                .padding(.bottom, 28)
             }
         }
+    }
+
+    private func homeTile(
+        icon: String,
+        title: String,
+        showDot: Bool = false,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button {
+            UISelectionFeedbackGenerator().selectionChanged()
+            action()
+        } label: {
+            VStack(alignment: .leading, spacing: 18) {
+                HStack(alignment: .top) {
+                    Image(systemName: icon)
+                        .font(.system(size: 18, weight: .medium))
+                        .foregroundStyle(SunbeamTheme.ink)
+                    Spacer()
+                    if showDot {
+                        Circle()
+                            .fill(SunbeamTheme.online)
+                            .frame(width: 6.5, height: 6.5)
+                            .padding(.top, 2)
+                    }
+                }
+
+                Text(title)
+                    .font(.system(size: 14.5, weight: .medium))
+                    .foregroundStyle(SunbeamTheme.ink)
+            }
+            .padding(16)
+            .frame(maxWidth: .infinity, minHeight: 92, alignment: .leading)
+            .background(SunbeamTheme.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .stroke(SunbeamTheme.hairline, lineWidth: 0.5)
+            )
+            .shadow(color: Color.black.opacity(0.03), radius: 10, x: 0, y: 4)
+        }
+        .buttonStyle(.plain)
     }
 
     private var statusDotColor: Color {

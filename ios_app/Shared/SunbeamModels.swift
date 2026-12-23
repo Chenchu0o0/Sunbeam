@@ -17,10 +17,10 @@ enum VideoQuality: String, Codable, CaseIterable, Identifiable {
     }
     var subtitle: String {
         switch self {
-        case .eco: return "1280px · 20fps"
-        case .balanced: return "1600px · 30fps"
-        case .sharp: return "1920px · 35fps"
-        case .ultra: return "2560px · 30fps"
+        case .eco: return "1280px · 30fps"
+        case .balanced: return "1600px · 45fps"
+        case .sharp: return "1920px · 60fps"
+        case .ultra: return "2560px · 60fps"
         }
     }
 }

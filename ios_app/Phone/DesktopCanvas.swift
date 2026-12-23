@@ -272,7 +272,14 @@ struct RemoteStageView: View {
             let showCursor = (manualPadOpen && !isFullscreen) || (isFullscreen && fullscreenTrackpad)
 
             ZStack {
-                Color.black
+                if model.latestFrame != nil {
+                    Color.black
+                } else {
+                    ZStack {
+                        SunbeamTheme.surface
+                        SunbeamBackdrop()
+                    }
+                }
 
                 if let image = model.latestFrame {
                     // 未缩放时以柔和模糊底图填充留边
@@ -425,12 +432,7 @@ struct RemoteStageView: View {
                         .padding(10)
                     }
                 } else {
-                    VStack(spacing: 10) {
-                        ProgressView().tint(.white)
-                        Text("正在等待画面…")
-                            .font(.footnote)
-                            .foregroundStyle(.white.opacity(0.65))
-                    }
+                    stagePlaceholderView
                 }
             }
             .frame(width: containerSize.width, height: containerSize.height)
@@ -442,6 +444,63 @@ struct RemoteStageView: View {
                 .stroke(isFullscreen ? Color.clear : SunbeamTheme.hairline, lineWidth: 0.6)
         )
         .padding(.horizontal, isFullscreen ? 0 : 16)
+    }
+
+    private var stagePlaceholderView: some View {
+        let hostName = model.activeProfile?.displayName ?? "电脑"
+        let isBusy: Bool = {
+            switch model.phase {
+            case .connecting, .reconnecting, .connected:
+                return true
+            case .disconnected, .failed:
+                return false
+            }
+        }()
+        let titleText: String = {
+            switch model.phase {
+            case .connecting:
+                return "正在连接 \(hostName)"
+            case .reconnecting:
+                return "正在重连 \(hostName)"
+            case .connected:
+                return "同步画面中"
+            case .disconnected:
+                return "未连接到电脑"
+            case .failed(let msg):
+                return msg.isEmpty ? "连接失败" : msg
+            }
+        }()
+
+        return VStack(spacing: 14) {
+            SunbeamBrandMark(size: 52, animatedShimmer: isBusy)
+
+            Text(titleText)
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(SunbeamTheme.ink)
+                .multilineTextAlignment(.center)
+                .lineLimit(2)
+                .padding(.horizontal, 28)
+
+            if isBusy, let route = model.activeRoute {
+                Text(route.rawValue)
+                    .font(.system(size: 11, weight: .medium, design: .monospaced))
+                    .foregroundStyle(SunbeamTheme.secondary)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4)
+                    .background(SunbeamTheme.subtleFill, in: Capsule())
+                    .overlay(Capsule().stroke(SunbeamTheme.hairline, lineWidth: 0.5))
+            } else if !isBusy, let profile = model.activeProfile {
+                Button {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    Task { await model.connectHost(profile) }
+                } label: {
+                    Text("重新连接")
+                }
+                .buttonStyle(SunbeamButtonStyle(primary: true, compact: true))
+                .padding(.top, 2)
+            }
+        }
+        .padding(.horizontal, 20)
     }
 
     private func toggleDragLock() {

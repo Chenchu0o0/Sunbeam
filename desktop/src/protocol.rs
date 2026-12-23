@@ -76,10 +76,10 @@ impl QualityPreset {
 
     pub fn fps(self) -> u64 {
         match self {
-            QualityPreset::Eco => 20,
-            QualityPreset::Balanced => 30,
-            QualityPreset::Sharp => 35,
-            QualityPreset::Ultra => 30,
+            QualityPreset::Eco => 30,
+            QualityPreset::Balanced => 45,
+            QualityPreset::Sharp => 60,
+            QualityPreset::Ultra => 60,
         }
     }
 
@@ -93,31 +93,40 @@ impl QualityPreset {
     }
 }
 
+/// RTT 指数加权平滑（70% 历史 + 30% 新采样），避免单次毛刺导致画质/帧率震荡
+pub fn smooth_rtt_ms(prev: u32, sample: u32) -> u32 {
+    if prev == 0 {
+        return sample;
+    }
+    (prev.saturating_mul(7) + sample.saturating_mul(3) + 5) / 10
+}
+
 /// 根据线路类型（lan / tailscale / custom）与实时 RTT 动态计算采集与编码参数
+/// 跨网策略：优先控帧率不打满 4M 中继，保留文字清晰度（静止后由 server 补发满血高清帧）
 /// 返回 (max_width, fps, jpeg_quality)
 pub fn effective_capture_params(quality: QualityPreset, route: &str, rtt_ms: u32) -> (u32, u64, u8) {
     let is_lan = route.eq_ignore_ascii_case("lan");
     if is_lan && rtt_ms < 120 {
         return (quality.max_width(), quality.fps(), quality.jpeg_quality());
     }
-    if !is_lan && rtt_ms <= 150 {
+    if !is_lan && rtt_ms <= 80 {
         return (
             quality.max_width(),
-            quality.fps().min(20),
-            quality.jpeg_quality().min(76),
+            quality.fps().min(12),
+            quality.jpeg_quality().min(78),
         );
     }
-    if rtt_ms <= 350 {
+    if rtt_ms <= 220 {
         return (
-            quality.max_width().min(1440),
-            quality.fps().min(12),
-            quality.jpeg_quality().min(62),
+            quality.max_width().min(1600),
+            quality.fps().min(8),
+            quality.jpeg_quality().min(72),
         );
     }
     (
-        quality.max_width().min(1152),
-        quality.fps().min(6),
-        quality.jpeg_quality().min(50),
+        quality.max_width().min(1440),
+        quality.fps().min(4),
+        quality.jpeg_quality().min(68),
     )
 }
 
@@ -434,24 +443,39 @@ mod tests {
     fn effective_capture_params_adapts_to_route_and_rtt() {
         assert_eq!(
             effective_capture_params(QualityPreset::Sharp, "lan", 20),
-            (1920, 35, 88)
+            (1920, 60, 88)
         );
         assert_eq!(
-            effective_capture_params(QualityPreset::Sharp, "tailscale", 90),
-            (1920, 20, 76)
+            effective_capture_params(QualityPreset::Balanced, "lan", 20),
+            (1600, 45, 82)
         );
         assert_eq!(
-            effective_capture_params(QualityPreset::Ultra, "tailscale", 250),
-            (1440, 12, 62)
+            effective_capture_params(QualityPreset::Eco, "lan", 20),
+            (1280, 30, 70)
         );
         assert_eq!(
-            effective_capture_params(QualityPreset::Balanced, "tailscale", 600),
-            (1152, 6, 50)
+            effective_capture_params(QualityPreset::Sharp, "tailscale", 60),
+            (1920, 12, 78)
         );
         assert_eq!(
-            effective_capture_params(QualityPreset::Eco, "tailscale", 600),
-            (1152, 6, 50)
+            effective_capture_params(QualityPreset::Ultra, "tailscale", 150),
+            (1600, 8, 72)
         );
+        assert_eq!(
+            effective_capture_params(QualityPreset::Balanced, "tailscale", 400),
+            (1440, 4, 68)
+        );
+        assert_eq!(
+            effective_capture_params(QualityPreset::Eco, "tailscale", 400),
+            (1280, 4, 68)
+        );
+    }
+
+    #[test]
+    fn smooth_rtt_ms_filters_spikes() {
+        assert_eq!(smooth_rtt_ms(0, 120), 120);
+        assert_eq!(smooth_rtt_ms(40, 240), 100);
+        assert_eq!(smooth_rtt_ms(40, 40), 40);
     }
 
     #[test]

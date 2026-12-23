@@ -29,8 +29,8 @@ use crate::notifier::Notifier;
 use crate::power::KeepAwakeGuard;
 use crate::protocol::{
     decode_binary_frame, decode_image_paste_payload, effective_capture_params, encode_binary_frame,
-    ClientMessage, QualityPreset, ServerMessage, BIN_FRAME_IMAGE_PASTE, BIN_FRAME_PTY_IN,
-    BIN_FRAME_PTY_OUT, BIN_FRAME_VIDEO, BIN_FRAME_VIDEO_ACK,
+    smooth_rtt_ms, ClientMessage, QualityPreset, ServerMessage, BIN_FRAME_IMAGE_PASTE,
+    BIN_FRAME_PTY_IN, BIN_FRAME_PTY_OUT, BIN_FRAME_VIDEO, BIN_FRAME_VIDEO_ACK,
 };
 use crate::pty::PtyManager;
 
@@ -304,6 +304,8 @@ async fn handle_ws(socket: WebSocket, state: AppState, peer_addr: SocketAddr) {
     let eff_fps_cap = current_effective_fps.clone();
     let capture_task = tokio::spawn(async move {
         let mut cursor_tick = 0u32;
+        let mut last_change_at: Option<std::time::Instant> = None;
+        let mut still_upgraded = true;
         loop {
             let tick_start = std::time::Instant::now();
             let current = cap_cfg_task.lock().unwrap().clone();
@@ -347,27 +349,53 @@ async fn handle_ws(socket: WebSocket, state: AppState, peer_addr: SocketAddr) {
             if force_push {
                 last_capture_revision = cfg.revision;
                 last_frame_hash = 0;
+                last_change_at = None;
+                still_upgraded = true;
             }
             let prev_hash = last_frame_hash;
+            let full_width = cfg.quality.max_width();
+            let full_q = cfg.quality.jpeg_quality();
+            let need_still_upgrade = !still_upgraded
+                && last_change_at
+                    .map(|t| t.elapsed() >= Duration::from_millis(350))
+                    .unwrap_or(false);
 
             let capture_res = tokio::task::spawn_blocking(move || {
                 let (bgra, w, h) = capture_target_bgra(&target, max_width)?;
                 let hash = frame_fingerprint(&bgra);
                 let cursor = current_cursor_normalized(Some(&target));
-                let jpeg = if hash != prev_hash {
-                    encode_bgra_to_jpeg_with_quality(&bgra, w, h, jpeg_q)
-                } else {
-                    None
-                };
-                Some((hash, jpeg, cursor))
+                if hash != prev_hash {
+                    let jpeg = encode_bgra_to_jpeg_with_quality(&bgra, w, h, jpeg_q);
+                    return Some((hash, jpeg, cursor, false));
+                }
+                if need_still_upgrade {
+                    let (hi_bgra, hi_w, hi_h) = if max_width < full_width {
+                        capture_target_bgra(&target, full_width).unwrap_or((bgra, w, h))
+                    } else {
+                        (bgra, w, h)
+                    };
+                    let jpeg = encode_bgra_to_jpeg_with_quality(&hi_bgra, hi_w, hi_h, full_q);
+                    return Some((hash, jpeg, cursor, true));
+                }
+                Some((hash, None, cursor, false))
             })
             .await
             .ok()
             .flatten();
 
-            if let Some((hash, jpeg_opt, cursor)) = capture_res {
+            if let Some((hash, jpeg_opt, cursor, is_still_upgrade)) = capture_res {
                 if hash != last_frame_hash {
                     last_frame_hash = hash;
+                    last_change_at = Some(std::time::Instant::now());
+                    still_upgraded = max_width >= full_width && jpeg_q >= full_q;
+                    if let Some(jpeg) = jpeg_opt {
+                        let frame_id = sent_cap.fetch_add(1, Ordering::Relaxed).wrapping_add(1);
+                        last_sent_cap.store(now_epoch_ms(), Ordering::Relaxed);
+                        let bin = encode_binary_frame(BIN_FRAME_VIDEO, frame_id, &jpeg);
+                        let _ = video_tx_cap.send(Some(bin));
+                    }
+                } else if is_still_upgrade {
+                    still_upgraded = true;
                     if let Some(jpeg) = jpeg_opt {
                         let frame_id = sent_cap.fetch_add(1, Ordering::Relaxed).wrapping_add(1);
                         last_sent_cap.store(now_epoch_ms(), Ordering::Relaxed);
@@ -578,7 +606,8 @@ async fn handle_ws(socket: WebSocket, state: AppState, peer_addr: SocketAddr) {
                             }
                             ClientMessage::NetworkHint { route, rtt_ms: hint_rtt } => {
                                 if let Some(r) = hint_rtt {
-                                    rtt_ms.store(r, Ordering::Relaxed);
+                                    let prev = rtt_ms.load(Ordering::Relaxed);
+                                    rtt_ms.store(smooth_rtt_ms(prev, r), Ordering::Relaxed);
                                 }
                                 if let Some(rt) = route {
                                     let clean = rt.trim().to_ascii_lowercase();
