@@ -439,7 +439,7 @@ struct RemoteDesktopView: View {
                 Spacer(minLength: 24)
 
                 VStack(spacing: 16) {
-                    SunbeamBrandMark(size: 72, animatedShimmer: true)
+                    SunbeamBrandMark(size: 72, elevated: true)
 
                     Text("连接你的电脑")
                         .font(.system(size: 28, weight: .semibold, design: .rounded))
@@ -492,26 +492,31 @@ struct RemoteDesktopView: View {
                         .buttonStyle(.plain)
                     }
 
-                    LazyVGrid(
-                        columns: [
-                            GridItem(.flexible(), spacing: 12),
-                            GridItem(.flexible(), spacing: 12),
-                        ],
-                        spacing: 12
-                    ) {
-                        homeTile(icon: "qrcode.viewfinder", title: "扫描配对") {
+                    VStack(spacing: 0) {
+                        homeActionRow(icon: "qrcode.viewfinder", title: "扫描配对码") {
                             activeSheet = .pair
                         }
-                        homeTile(icon: "globe", title: "跨网向导") {
-                            activeSheet = .remoteGuide
+                        Rectangle()
+                            .fill(SunbeamTheme.hairline)
+                            .frame(height: 0.5)
+                            .padding(.leading, 50)
+                        homeActionRow(icon: "network", title: "手动连接") {
+                            activeSheet = .pairManual
                         }
-                        homeTile(icon: "square.and.pencil", title: "离线草稿", showDot: hasDraft) {
+                        Rectangle()
+                            .fill(SunbeamTheme.hairline)
+                            .frame(height: 0.5)
+                            .padding(.leading, 50)
+                        homeActionRow(icon: "square.and.pencil", title: "离线草稿", showDot: hasDraft) {
                             activeSheet = .draftEditor
                         }
-                        homeTile(icon: "clock.arrow.circlepath", title: "发送历史") {
-                            activeSheet = .history
-                        }
                     }
+                    .background(SunbeamTheme.surface, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 22, style: .continuous)
+                            .stroke(SunbeamTheme.hairline, lineWidth: 0.5)
+                    )
+                    .shadow(color: Color.black.opacity(0.03), radius: 10, x: 0, y: 4)
                 }
                 .padding(.horizontal, 20)
 
@@ -552,17 +557,6 @@ struct RemoteDesktopView: View {
                             }
                         }
                         .buttonStyle(SunbeamButtonStyle(primary: true))
-
-                        Button {
-                            activeSheet = .pairManual
-                        } label: {
-                            HStack {
-                                Spacer()
-                                Text("手动连接")
-                                Spacer()
-                            }
-                        }
-                        .buttonStyle(SunbeamButtonStyle(primary: false, compact: true))
                     }
                 }
                 .padding(.horizontal, 20)
@@ -571,7 +565,7 @@ struct RemoteDesktopView: View {
         }
     }
 
-    private func homeTile(
+    private func homeActionRow(
         icon: String,
         title: String,
         showDot: Bool = false,
@@ -581,32 +575,31 @@ struct RemoteDesktopView: View {
             UISelectionFeedbackGenerator().selectionChanged()
             action()
         } label: {
-            VStack(alignment: .leading, spacing: 18) {
-                HStack(alignment: .top) {
-                    Image(systemName: icon)
-                        .font(.system(size: 18, weight: .medium))
-                        .foregroundStyle(SunbeamTheme.ink)
-                    Spacer()
-                    if showDot {
-                        Circle()
-                            .fill(SunbeamTheme.online)
-                            .frame(width: 6.5, height: 6.5)
-                            .padding(.top, 2)
-                    }
-                }
+            HStack(spacing: 14) {
+                Image(systemName: icon)
+                    .font(.system(size: 16.5, weight: .medium))
+                    .foregroundStyle(SunbeamTheme.ink)
+                    .frame(width: 24, alignment: .center)
 
                 Text(title)
-                    .font(.system(size: 14.5, weight: .medium))
+                    .font(.system(size: 15.5, weight: .medium))
                     .foregroundStyle(SunbeamTheme.ink)
+
+                Spacer()
+
+                if showDot {
+                    Circle()
+                        .fill(SunbeamTheme.online)
+                        .frame(width: 6.5, height: 6.5)
+                }
+
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(SunbeamTheme.secondary.opacity(0.55))
             }
-            .padding(16)
-            .frame(maxWidth: .infinity, minHeight: 92, alignment: .leading)
-            .background(SunbeamTheme.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .stroke(SunbeamTheme.hairline, lineWidth: 0.5)
-            )
-            .shadow(color: Color.black.opacity(0.03), radius: 10, x: 0, y: 4)
+            .padding(.horizontal, 18)
+            .frame(minHeight: 54)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
     }

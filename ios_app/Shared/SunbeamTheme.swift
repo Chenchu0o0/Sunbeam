@@ -14,12 +14,12 @@ enum SunbeamTheme {
     static let cancelSurface = Color(red: 0.34, green: 0.09, blue: 0.11)  // 上滑取消深绛红
 }
 
-/// Sunbeam 品牌标：白底三道 -30° 圆角斜切光束（可选优雅扫光动画）
+/// Sunbeam 品牌标：白底三道 -30° 圆角斜切光束（保持静止干净）
 struct SunbeamBrandMark: View {
     var size: CGFloat = 29
-    var animatedShimmer: Bool = false
+    var elevated: Bool = false
 
-    private var markCore: some View {
+    var body: some View {
         ZStack {
             RoundedRectangle(cornerRadius: size * 0.24, style: .continuous)
                 .fill(SunbeamTheme.surface)
@@ -51,11 +51,38 @@ struct SunbeamBrandMark: View {
             }
             .rotationEffect(.degrees(-30))
         }
+        .frame(width: size, height: size)
+        .shadow(
+            color: elevated ? Color.black.opacity(0.06) : .clear,
+            radius: elevated ? 14 : 0,
+            x: 0,
+            y: elevated ? 6 : 0
+        )
+        .accessibilityHidden(true)
+    }
+}
+
+/// Sunbeam 品牌字标（可选左侧标志，英文字母笔画内柔和光影扫过）
+struct SunbeamWordmark: View {
+    var showMark: Bool = true
+    var fontSize: CGFloat = 18.5
+    var animatedShimmer: Bool = true
+
+    private var wordText: some View {
+        Text("Sunbeam")
+            .font(.system(size: fontSize, weight: .semibold, design: .rounded))
+            .tracking(-0.35)
+            .lineLimit(1)
+            .minimumScaleFactor(0.8)
+            .fixedSize(horizontal: true, vertical: false)
     }
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: size * 0.24, style: .continuous)
-        Group {
+        HStack(alignment: .center, spacing: 8) {
+            if showMark {
+                SunbeamBrandMark(size: 28)
+            }
+
             if animatedShimmer {
                 TimelineView(.animation(minimumInterval: 1.0 / 60.0)) { timeline in
                     let period = 3.4
@@ -66,48 +93,31 @@ struct SunbeamBrandMark: View {
                     let progress = -1.2 + eased * 2.4
                     let bandOpacity = t < active ? 1.0 : 0.0
 
-                    markCore
+                    wordText
+                        .foregroundStyle(SunbeamTheme.ink)
                         .overlay(
                             LinearGradient(
                                 stops: [
                                     .init(color: .clear, location: 0.0),
-                                    .init(color: Color.white.opacity(0.72), location: 0.45),
-                                    .init(color: Color.white.opacity(0.92), location: 0.5),
-                                    .init(color: Color.white.opacity(0.72), location: 0.55),
+                                    .init(color: Color.white.opacity(0.75), location: 0.42),
+                                    .init(color: Color.white.opacity(0.88), location: 0.5),
+                                    .init(color: Color.white.opacity(0.75), location: 0.58),
                                     .init(color: .clear, location: 1.0),
                                 ],
                                 startPoint: .leading,
                                 endPoint: .trailing
                             )
-                            .frame(width: size * 0.72, height: size * 2.0)
-                            .rotationEffect(.degrees(-30))
-                            .offset(x: progress * size * 1.15, y: -progress * size * 0.35)
+                            .frame(width: fontSize * 2.4, height: fontSize * 2.2)
+                            .rotationEffect(.degrees(-25))
+                            .offset(x: progress * fontSize * 4.2)
                             .opacity(bandOpacity)
+                            .mask(wordText)
                         )
-                        .clipShape(shape)
-                        .shadow(color: Color.black.opacity(0.06), radius: 14, x: 0, y: 6)
                 }
             } else {
-                markCore
+                wordText
+                    .foregroundStyle(SunbeamTheme.ink)
             }
-        }
-        .frame(width: size, height: size)
-        .accessibilityHidden(true)
-    }
-}
-
-/// Sunbeam 顶部极简品牌字标
-struct SunbeamWordmark: View {
-    var body: some View {
-        HStack(alignment: .center, spacing: 8) {
-            SunbeamBrandMark(size: 28)
-            Text("Sunbeam")
-                .font(.system(size: 18.5, weight: .semibold, design: .rounded))
-                .tracking(-0.35)
-                .foregroundStyle(SunbeamTheme.ink)
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
-                .fixedSize(horizontal: true, vertical: false)
         }
         .accessibilityLabel("Sunbeam")
     }

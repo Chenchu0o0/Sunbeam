@@ -3,6 +3,19 @@ use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, UdpSocket};
 use std::process::Command;
 
+/// 创建隐藏窗口的子进程命令，彻底避免无控制台 GUI 进程调用 ipconfig/tailscale 时黑框频闪
+fn new_hidden_command(program: &str) -> Command {
+    #[allow(unused_mut)]
+    let mut cmd = Command::new(program);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    cmd
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TailscaleLinkStatus {
     pub running: bool,
@@ -84,7 +97,10 @@ pub fn parse_tailscale_status_json(raw: &str) -> TailscaleLinkStatus {
 
 /// 探测本机 Tailscale 运行状态及各对端直连/中继路由
 pub fn detect_tailscale_status() -> TailscaleLinkStatus {
-    let Ok(output) = Command::new("tailscale").args(["status", "--json"]).output() else {
+    let Ok(output) = new_hidden_command("tailscale")
+        .args(["status", "--json"])
+        .output()
+    else {
         return TailscaleLinkStatus::default();
     };
     if !output.status.success() {
@@ -149,7 +165,7 @@ pub fn detect_host_addresses() -> HostAddresses {
     // 2. 在 Windows 上通过 `ipconfig` 解析全部 IPv4 地址（零额外原生依赖）
     #[cfg(windows)]
     {
-        if let Ok(output) = Command::new("ipconfig").output() {
+        if let Ok(output) = new_hidden_command("ipconfig").output() {
             let text = String::from_utf8_lossy(&output.stdout);
             for line in text.lines() {
                 if let Some(pos) = line.find(':') {
@@ -170,7 +186,7 @@ pub fn detect_host_addresses() -> HostAddresses {
     }
 
     // 3. 尝试静默调用 `tailscale ip -4`（优先使用 Tailscale 官方返回值）
-    if let Ok(output) = Command::new("tailscale").args(["ip", "-4"]).output() {
+    if let Ok(output) = new_hidden_command("tailscale").args(["ip", "-4"]).output() {
         if output.status.success() {
             let text = String::from_utf8_lossy(&output.stdout);
             for line in text.lines() {

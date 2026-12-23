@@ -471,8 +471,10 @@ struct RemoteStageView: View {
             }
         }()
 
-        return VStack(spacing: 14) {
-            SunbeamBrandMark(size: 52, animatedShimmer: isBusy)
+        return VStack(spacing: 12) {
+            SunbeamBrandMark(size: 52, elevated: true)
+
+            SunbeamWordmark(showMark: false, fontSize: 17, animatedShimmer: isBusy)
 
             Text(titleText)
                 .font(.subheadline.weight(.medium))
