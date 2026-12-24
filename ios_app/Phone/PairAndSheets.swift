@@ -234,42 +234,55 @@ struct DeviceShelfSheet: View {
                             let active = model.activeProfile?.hostId == host.hostId
                             HStack(spacing: 12) {
                                 Circle()
-                                    .fill(active && model.phase == .connected ? SunbeamTheme.online : SunbeamTheme.ink.opacity(0.25))
+                                    .fill(active && model.phase == .connected ? SunbeamTheme.online : SunbeamTheme.ink.opacity(0.2))
                                     .frame(width: 8, height: 8)
-                                VStack(alignment: .leading, spacing: 2) {
+                                VStack(alignment: .leading, spacing: 3) {
                                     HStack(spacing: 6) {
                                         Text(host.displayName)
                                             .font(.subheadline.weight(.semibold))
                                             .foregroundStyle(SunbeamTheme.ink)
                                         if active {
                                             Text("当前")
-                                                .font(.caption2)
+                                                .font(.caption2.weight(.medium))
+                                                .foregroundStyle(SunbeamTheme.ink.opacity(0.78))
                                                 .padding(.horizontal, 6)
-                                                .padding(.vertical, 1)
-                                                .overlay(Capsule().stroke(SunbeamTheme.ink.opacity(0.2), lineWidth: 0.75))
+                                                .padding(.vertical, 1.5)
+                                                .background(SunbeamTheme.subtleFill, in: Capsule())
                                         }
                                     }
                                     Text(([host.lanIps.first, host.tailscaleIp.map { "TS \($0)" }].compactMap { $0 }).joined(separator: " · "))
-                                        .font(.caption2)
-                                        .foregroundStyle(SunbeamTheme.ink.opacity(0.5))
+                                        .font(.system(.caption2, design: .monospaced))
+                                        .foregroundStyle(SunbeamTheme.secondary)
                                 }
                                 Spacer()
-                                Button(role: .destructive) {
-                                    model.removeHost(host.hostId)
-                                } label: {
-                                    Image(systemName: "trash")
-                                        .font(.caption)
-                                        .foregroundStyle(SunbeamTheme.danger)
-                                        .frame(width: 30, height: 30)
-                                }
-                                .buttonStyle(.plain)
+                                Image(systemName: "chevron.right")
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(SunbeamTheme.secondary.opacity(0.5))
                             }
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 13)
+                            .background(SunbeamTheme.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                                    .stroke(active ? SunbeamTheme.graphite.opacity(0.65) : SunbeamTheme.hairline, lineWidth: active ? 1.1 : 0.5)
+                            )
+                            .shadow(color: Color.black.opacity(0.03), radius: 8, x: 0, y: 3)
                             .contentShape(Rectangle())
                             .onTapGesture {
                                 UISelectionFeedbackGenerator().selectionChanged()
                                 dismiss()
                                 Task { await model.connectHost(host) }
                             }
+                            .swipeActions(edge: .trailing) {
+                                Button(role: .destructive) {
+                                    model.removeHost(host.hostId)
+                                } label: {
+                                    Label("删除", systemImage: "trash")
+                                }
+                            }
+                            .listRowBackground(Color.clear)
+                            .listRowSeparator(.hidden)
+                            .listRowInsets(EdgeInsets(top: 5, leading: 16, bottom: 5, trailing: 16))
                         }
                     }
                 }
@@ -348,17 +361,33 @@ struct SentHistorySheet: View {
                             model.updateDraft(item.text)
                             dismiss()
                         } label: {
-                            VStack(alignment: .leading, spacing: 4) {
+                            VStack(alignment: .leading, spacing: 7) {
                                 Text(item.text)
                                     .font(.subheadline)
                                     .foregroundStyle(SunbeamTheme.ink)
                                     .lineLimit(3)
-                                Text(item.kind.rawValue)
-                                    .font(.caption2)
-                                    .foregroundStyle(SunbeamTheme.ink.opacity(0.45))
+                                    .multilineTextAlignment(.leading)
+                                HStack {
+                                    Text(item.kind.rawValue)
+                                        .font(.caption2.weight(.medium))
+                                        .foregroundStyle(SunbeamTheme.secondary)
+                                        .padding(.horizontal, 7)
+                                        .padding(.vertical, 2)
+                                        .background(SunbeamTheme.subtleFill, in: Capsule())
+                                    Spacer()
+                                }
                             }
-                            .padding(.vertical, 2)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 12)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(SunbeamTheme.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                    .stroke(SunbeamTheme.hairline, lineWidth: 0.5)
+                            )
+                            .shadow(color: Color.black.opacity(0.025), radius: 7, x: 0, y: 2)
                         }
+                        .buttonStyle(.plain)
                         .swipeActions {
                             Button(role: .destructive) {
                                 model.deleteHistory(item.id)
@@ -366,6 +395,9 @@ struct SentHistorySheet: View {
                                 Label("删除", systemImage: "trash")
                             }
                         }
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                        .listRowInsets(EdgeInsets(top: 5, leading: 16, bottom: 5, trailing: 16))
                     }
                 }
             }
@@ -1951,9 +1983,12 @@ struct TerminalSheet: View {
     @State private var cmdText = ""
 
     var body: some View {
-        NavigationStack {
+        let termBg = Color(red: 0.055, green: 0.063, blue: 0.071)
+        let termBar = Color(red: 0.078, green: 0.086, blue: 0.098)
+
+        return NavigationStack {
             VStack(spacing: 0) {
-                // 标签栏
+                // 标签栏（深色极简悬浮胶囊）
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
                         ForEach(model.ptySessions) { s in
@@ -1966,12 +2001,19 @@ struct TerminalSheet: View {
                                     if selectedId == s.id { selectedId = nil }
                                 } label: {
                                     Image(systemName: "xmark").font(.system(size: 10))
+                                        .foregroundStyle(active ? .black.opacity(0.65) : .white.opacity(0.55))
                                 }
                             }
-                            .foregroundStyle(active ? .white : SunbeamTheme.ink)
-                            .padding(.horizontal, 10)
+                            .foregroundStyle(active ? .black : .white.opacity(0.82))
+                            .padding(.horizontal, 11)
                             .padding(.vertical, 6)
-                            .background(active ? SunbeamTheme.graphite : Color.black.opacity(0.06), in: Capsule())
+                            .background(
+                                active ? Color.white : Color.white.opacity(0.08),
+                                in: Capsule()
+                            )
+                            .overlay(
+                                Capsule().stroke(active ? Color.clear : Color.white.opacity(0.12), lineWidth: 0.5)
+                            )
                             .onTapGesture {
                                 selectedId = s.id
                                 model.subscribePty(s.id)
@@ -1982,15 +2024,16 @@ struct TerminalSheet: View {
                         } label: {
                             Image(systemName: "plus")
                                 .font(.caption.weight(.bold))
-                                .foregroundStyle(SunbeamTheme.ink)
+                                .foregroundStyle(.white.opacity(0.88))
                                 .frame(width: 28, height: 28)
-                                .background(Color.black.opacity(0.06), in: Circle())
+                                .background(Color.white.opacity(0.10), in: Circle())
+                                .overlay(Circle().stroke(Color.white.opacity(0.12), lineWidth: 0.5))
                         }
                     }
                     .padding(.horizontal, 12)
                     .padding(.vertical, 8)
                 }
-                .background(SunbeamTheme.canvas)
+                .background(termBar)
 
                 // 终端输出区
                 ScrollViewReader { proxy in
@@ -1998,19 +2041,19 @@ struct TerminalSheet: View {
                         let out = selectedId.flatMap { model.ptyBuffers[$0] } ?? "点击上方 + 新建 PowerShell 终端…"
                         Text(out)
                             .font(.system(size: 12, design: .monospaced))
-                            .foregroundStyle(.white)
+                            .foregroundStyle(Color.white.opacity(0.92))
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(12)
+                            .padding(14)
                             .id("bottom")
                     }
-                    .background(Color.black)
+                    .background(termBg)
                     .scrollDismissesKeyboard(.interactively)
                     .onChange(of: selectedId.flatMap { model.ptyBuffers[$0]?.count } ?? 0) {
                         proxy.scrollTo("bottom", anchor: .bottom)
                     }
                 }
 
-                // 快捷控制键 + 输入行
+                // 快捷控制键 + 深色胶囊输入行
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
                         ptyKey("Esc", "\u{1B}")
@@ -2020,43 +2063,46 @@ struct TerminalSheet: View {
                         ptyKey("↓", "\u{1B}[B")
                         ptyKey("Clear", "clear\r")
                     }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
                 }
-                .background(SunbeamTheme.canvas)
+                .background(termBar)
 
                 HStack(spacing: 8) {
                     TextField("输入终端命令…", text: $cmdText)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
+                        .foregroundStyle(.white)
                         .submitLabel(.send)
                         .onSubmit(sendCmd)
-                        .padding(.horizontal, 12)
-                        .frame(height: 38)
-                        .background(Color.white, in: Capsule())
-                        .overlay(Capsule().stroke(SunbeamTheme.ink.opacity(0.18), lineWidth: 0.75))
+                        .padding(.horizontal, 14)
+                        .frame(height: 40)
+                        .background(Color.white.opacity(0.08), in: Capsule())
+                        .overlay(Capsule().stroke(Color.white.opacity(0.14), lineWidth: 0.6))
 
                     Button(action: sendCmd) {
                         Image(systemName: "arrow.up")
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(.white)
-                            .frame(width: 34, height: 34)
-                            .background(SunbeamTheme.graphite, in: Circle())
+                            .font(.system(size: 15, weight: .bold))
+                            .foregroundStyle(.black)
+                            .frame(width: 36, height: 36)
+                            .background(Color.white, in: Circle())
                     }
                 }
                 .padding(.horizontal, 12)
-                .padding(.bottom, 10)
-                .background(SunbeamTheme.canvas)
+                .padding(.bottom, 12)
+                .background(termBar)
             }
             .navigationTitle("原生终端")
             .navigationBarTitleDisplayMode(.inline)
+            .toolbarBackground(termBar, for: .navigationBar)
+            .toolbarBackground(.visible, for: .navigationBar)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("完成") { dismiss() }.foregroundStyle(SunbeamTheme.ink)
+                    Button("完成") { dismiss() }.foregroundStyle(.white)
                 }
             }
         }
-        .preferredColorScheme(.light)
+        .preferredColorScheme(.dark)
         .onAppear {
             if selectedId == nil, let first = model.ptySessions.first {
                 selectedId = first.id
@@ -2077,10 +2123,11 @@ struct TerminalSheet: View {
         } label: {
             Text(label)
                 .font(.caption.weight(.medium))
-                .foregroundStyle(SunbeamTheme.ink)
+                .foregroundStyle(.white.opacity(0.88))
                 .padding(.horizontal, 10)
                 .padding(.vertical, 6)
-                .background(Color.black.opacity(0.07), in: RoundedRectangle(cornerRadius: 7))
+                .background(Color.white.opacity(0.09), in: Capsule())
+                .overlay(Capsule().stroke(Color.white.opacity(0.12), lineWidth: 0.5))
         }
     }
 

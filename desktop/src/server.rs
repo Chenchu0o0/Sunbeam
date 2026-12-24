@@ -840,7 +840,7 @@ fn notify_uipi_blocked_throttled(
     };
     if should_warn {
         let msg = ServerMessage::Error {
-            message: "输入被 Windows 拦截：当前目标窗口需要管理员权限，请右键以管理员身份运行 sunbeam-host.exe".to_string(),
+            message: "当前窗口需要管理员权限：请在电脑端 Sunbeam 面板或右下角托盘点击「以管理员身份重启」".to_string(),
         };
         if let Ok(text) = serde_json::to_string(&msg) {
             let _ = tx.try_send(Message::Text(text));

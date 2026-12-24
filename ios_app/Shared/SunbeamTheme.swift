@@ -14,55 +14,46 @@ enum SunbeamTheme {
     static let cancelSurface = Color(red: 0.34, green: 0.09, blue: 0.11)  // 上滑取消深绛红
 }
 
-/// Sunbeam 品牌标：白底三道 -30° 圆角斜切光束（保持静止干净）
+/// Sunbeam 品牌标：无框三道 -30° 圆角斜切光束，直接悬浮融入任意背景
 struct SunbeamBrandMark: View {
     var size: CGFloat = 29
     var elevated: Bool = false
 
     var body: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: size * 0.24, style: .continuous)
-                .fill(SunbeamTheme.surface)
-                .overlay(
-                    RoundedRectangle(cornerRadius: size * 0.24, style: .continuous)
-                        .stroke(SunbeamTheme.hairline, lineWidth: 0.6)
-                )
-
-            VStack(spacing: size * 0.125) {
-                HStack(spacing: 0) {
-                    Spacer(minLength: 0)
-                    Capsule()
-                        .fill(SunbeamTheme.ink)
-                        .frame(width: size * 0.42, height: size * 0.115)
-                }
-                .frame(width: size * 0.56)
-
+        VStack(spacing: size * 0.145) {
+            HStack(spacing: 0) {
+                Spacer(minLength: 0)
                 Capsule()
                     .fill(SunbeamTheme.ink)
-                    .frame(width: size * 0.56, height: size * 0.125)
-
-                HStack(spacing: 0) {
-                    Capsule()
-                        .fill(SunbeamTheme.ink)
-                        .frame(width: size * 0.42, height: size * 0.115)
-                    Spacer(minLength: 0)
-                }
-                .frame(width: size * 0.56)
+                    .frame(width: size * 0.54, height: size * 0.135)
             }
-            .rotationEffect(.degrees(-30))
+            .frame(width: size * 0.72)
+
+            Capsule()
+                .fill(SunbeamTheme.ink)
+                .frame(width: size * 0.72, height: size * 0.145)
+
+            HStack(spacing: 0) {
+                Capsule()
+                    .fill(SunbeamTheme.ink)
+                    .frame(width: size * 0.54, height: size * 0.135)
+                Spacer(minLength: 0)
+            }
+            .frame(width: size * 0.72)
         }
+        .rotationEffect(.degrees(-30))
         .frame(width: size, height: size)
         .shadow(
-            color: elevated ? Color.black.opacity(0.06) : .clear,
-            radius: elevated ? 14 : 0,
+            color: elevated ? Color.black.opacity(0.08) : .clear,
+            radius: elevated ? 10 : 0,
             x: 0,
-            y: elevated ? 6 : 0
+            y: elevated ? 4 : 0
         )
         .accessibilityHidden(true)
     }
 }
 
-/// Sunbeam 品牌字标（可选左侧标志，英文字母笔画内柔和光影扫过）
+/// Sunbeam 品牌字标（无框融入标志 + 飘逸手写艺术体，英文字母笔画内柔光扫过）
 struct SunbeamWordmark: View {
     var showMark: Bool = true
     var fontSize: CGFloat = 18.5
@@ -70,8 +61,8 @@ struct SunbeamWordmark: View {
 
     private var wordText: some View {
         Text("Sunbeam")
-            .font(.system(size: fontSize, weight: .semibold, design: .rounded))
-            .tracking(-0.35)
+            .font(.custom("SnellRoundhand-Bold", size: fontSize * 1.28))
+            .padding(.trailing, 3)
             .lineLimit(1)
             .minimumScaleFactor(0.8)
             .fixedSize(horizontal: true, vertical: false)

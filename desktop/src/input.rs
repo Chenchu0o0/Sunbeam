@@ -158,7 +158,13 @@ pub fn is_process_elevated() -> bool {
 mod win_impl {
     use super::*;
     use std::mem::size_of;
-    use windows::Win32::Foundation::{GlobalFree, HANDLE, HGLOBAL, HWND, POINT, RECT};
+    use windows::Win32::Foundation::{
+        CloseHandle, GetLastError, GlobalFree, ERROR_ACCESS_DENIED, HANDLE, HGLOBAL, HWND, POINT,
+        RECT,
+    };
+    use windows::Win32::Security::{
+        GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY,
+    };
     use windows::Win32::System::DataExchange::{
         CloseClipboard, EmptyClipboard, GetClipboardData, OpenClipboard, SetClipboardData,
     };
@@ -166,7 +172,10 @@ mod win_impl {
         GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE,
     };
     use windows::Win32::System::Shutdown::LockWorkStation;
-    use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
+    use windows::Win32::System::Threading::{
+        AttachThreadInput, GetCurrentProcessId, GetCurrentThreadId, OpenProcess, OpenProcessToken,
+        PROCESS_QUERY_LIMITED_INFORMATION,
+    };
     use windows::Win32::UI::Input::KeyboardAndMouse::{
         MapVirtualKeyW, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT,
         KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, MAPVK_VK_TO_VSC,
@@ -179,11 +188,62 @@ mod win_impl {
     const CF_DIB_ID: u32 = 8;
     const CF_UNICODETEXT_ID: u32 = 13;
     use windows::Win32::UI::WindowsAndMessaging::{
-        GetCursorPos, GetForegroundWindow, GetSystemMetrics, GetWindowRect,
-        GetWindowThreadProcessId, IsIconic, SetForegroundWindow, ShowWindow, SM_CXSCREEN,
-        SM_CXVIRTUALSCREEN, SM_CYSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
-        SW_RESTORE,
+        GetAncestor, GetCursorPos, GetForegroundWindow, GetSystemMetrics, GetWindowRect,
+        GetWindowThreadProcessId, IsIconic, SetForegroundWindow, ShowWindow, WindowFromPoint,
+        GA_ROOT, SM_CXSCREEN, SM_CXVIRTUALSCREEN, SM_CYSCREEN, SM_CYVIRTUALSCREEN,
+        SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SW_RESTORE,
     };
+
+    /// 主动检测目标窗口所属进程是否需要管理员权限（弥补 Windows UIPI 拦截时 SendInput 仍返回成功的盲区）
+    fn is_hwnd_uipi_blocked(hwnd: HWND) -> bool {
+        if is_process_elevated() || hwnd.0.is_null() {
+            return false;
+        }
+        unsafe {
+            let root = GetAncestor(hwnd, GA_ROOT);
+            let target_hwnd = if !root.0.is_null() { root } else { hwnd };
+            let mut pid: u32 = 0;
+            GetWindowThreadProcessId(target_hwnd, Some(&mut pid));
+            if pid == 0 || pid == GetCurrentProcessId() {
+                return false;
+            }
+            let proc_handle = match OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) {
+                Ok(h) => h,
+                Err(_) => {
+                    return GetLastError() == ERROR_ACCESS_DENIED;
+                }
+            };
+            let mut token = HANDLE::default();
+            let token_res = OpenProcessToken(proc_handle, TOKEN_QUERY, &mut token);
+            if token_res.is_err() {
+                let denied = GetLastError() == ERROR_ACCESS_DENIED;
+                let _ = CloseHandle(proc_handle);
+                return denied;
+            }
+            let mut elevation = TOKEN_ELEVATION::default();
+            let mut ret_len: u32 = 0;
+            let elevated = GetTokenInformation(
+                token,
+                TokenElevation,
+                Some(&mut elevation as *mut _ as *mut _),
+                size_of::<TOKEN_ELEVATION>() as u32,
+                &mut ret_len,
+            )
+            .is_ok()
+                && elevation.TokenIsElevated != 0;
+            let _ = CloseHandle(token);
+            let _ = CloseHandle(proc_handle);
+            elevated
+        }
+    }
+
+    fn check_point_uipi_blocked(x: i32, y: i32) -> bool {
+        if is_process_elevated() {
+            return false;
+        }
+        let hwnd = unsafe { WindowFromPoint(POINT { x, y }) };
+        is_hwnd_uipi_blocked(hwnd)
+    }
 
     fn parse_hwnd(target: Option<&str>) -> Option<HWND> {
         let t = target?;
@@ -338,6 +398,27 @@ mod win_impl {
         let mut ok = true;
         let has_action = matches!(kind, "down" | "up" | "click" | "dblclick" | "wheel");
 
+        if has_action && !is_process_elevated() {
+            let blocked = if let (Some(x), Some(y)) = (nx, ny) {
+                let w = (rect.right - rect.left).max(1) as f64;
+                let h = (rect.bottom - rect.top).max(1) as f64;
+                let px = rect.left + (x.clamp(0.0, 1.0) * w).round() as i32;
+                let py = rect.top + (y.clamp(0.0, 1.0) * h).round() as i32;
+                check_point_uipi_blocked(px, py)
+            } else {
+                let mut pt = POINT::default();
+                if unsafe { GetCursorPos(&mut pt) }.is_ok() {
+                    check_point_uipi_blocked(pt.x, pt.y)
+                } else {
+                    false
+                }
+            };
+            if blocked {
+                tracing::warn!("目标窗口需要管理员权限，已提前拦截并提示用户");
+                return false;
+            }
+        }
+
         if let (Some(x), Some(y)) = (nx, ny) {
             let (ax, ay) = map_normalized_to_virtual_desktop(
                 x,
@@ -459,6 +540,13 @@ mod win_impl {
 
     pub fn handle_key(target: Option<&str>, vk: u16, modifiers: &[String], down: Option<bool>) -> bool {
         let _ = ensure_foreground(target);
+        if !is_process_elevated() {
+            let hwnd = parse_hwnd(target).unwrap_or_else(|| unsafe { GetForegroundWindow() });
+            if is_hwnd_uipi_blocked(hwnd) {
+                tracing::warn!("按键目标窗口需要管理员权限，已提前拦截并提示用户");
+                return false;
+            }
+        }
         let mod_vks: Vec<u16> = modifiers
             .iter()
             .filter_map(|m| match m.to_ascii_lowercase().as_str() {
@@ -603,6 +691,13 @@ mod win_impl {
     /// Unicode 字符串直接注入（绕过电脑输入法状态，完美支持中文）
     pub fn handle_text(target: Option<&str>, text: &str, submit_enter: bool) -> bool {
         let _ = ensure_foreground(target);
+        if !is_process_elevated() {
+            let hwnd = parse_hwnd(target).unwrap_or_else(|| unsafe { GetForegroundWindow() });
+            if is_hwnd_uipi_blocked(hwnd) {
+                tracing::warn!("文本输入目标窗口需要管理员权限，已提前拦截并提示用户");
+                return false;
+            }
+        }
         let mut inputs = Vec::new();
         for ch in text.encode_utf16() {
             if ch == b'\r' as u16 {

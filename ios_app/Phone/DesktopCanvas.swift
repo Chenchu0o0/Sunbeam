@@ -70,9 +70,9 @@ struct RemoteStageView: View {
                 canvasView(isFullscreen: true)
                     .ignoresSafeArea()
 
-                // 全屏触控模式开启时：顶部极简半透状态微胶囊（0% 触控板框遮挡）
-                if fullscreenTrackpad {
-                    VStack {
+                // 全屏顶部浮层：触控模式微胶囊 + 深色毛玻璃通知提示（互不遮挡）
+                VStack(spacing: 8) {
+                    if fullscreenTrackpad {
                         HStack(spacing: 10) {
                             HStack(spacing: 5) {
                                 Circle()
@@ -114,11 +114,46 @@ struct RemoteStageView: View {
                         .frame(height: 28)
                         .background(Color(white: 0.08).opacity(0.84), in: Capsule())
                         .overlay(Capsule().stroke(Color.white.opacity(0.14), lineWidth: 0.5))
-                        .padding(.top, 8)
-                        Spacer()
+                        .transition(.move(edge: .top).combined(with: .opacity))
                     }
-                    .transition(.move(edge: .top).combined(with: .opacity))
+
+                    if let notice = model.transientNotice {
+                        HStack(spacing: 8) {
+                            Image(systemName: "info.circle.fill")
+                                .font(.caption)
+                                .foregroundStyle(.white.opacity(0.85))
+                            Text(notice)
+                                .font(.caption)
+                                .foregroundStyle(.white)
+                                .lineLimit(2)
+                                .multilineTextAlignment(.leading)
+                            Spacer(minLength: 4)
+                            Button {
+                                model.dismissNotice()
+                            } label: {
+                                Image(systemName: "xmark")
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(.white.opacity(0.72))
+                                    .frame(width: 22, height: 22)
+                            }
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .background(
+                            Color(white: 0.08).opacity(0.88),
+                            in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                .stroke(Color.white.opacity(0.14), lineWidth: 0.5)
+                        )
+                        .padding(.horizontal, 16)
+                        .transition(.move(edge: .top).combined(with: .opacity))
+                    }
+
+                    Spacer()
                 }
+                .padding(.top, 8)
 
                 // 底部 40pt 可隐形哑光石墨微浮岛（打开系统输入栏时自动让位）
                 if !phoneInputActive {

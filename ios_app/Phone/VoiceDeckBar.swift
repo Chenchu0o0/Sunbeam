@@ -59,7 +59,17 @@ struct VoiceDeckBar: View {
                 )
                 .overlay(
                     RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .stroke(Color.white.opacity(activeRecording ? 0.18 : 0.08), lineWidth: 0.5)
+                        .stroke(
+                            LinearGradient(
+                                colors: [
+                                    Color.white.opacity(activeRecording ? 0.30 : 0.20),
+                                    Color.white.opacity(0.03),
+                                ],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            ),
+                            lineWidth: 0.7
+                        )
                 )
                 .shadow(color: .black.opacity(activeRecording ? 0.22 : 0.10), radius: activeRecording ? 14 : 8, y: 4)
                 .scaleEffect(pressing ? 0.985 : 1.0)

@@ -309,6 +309,7 @@ struct RemoteDesktopView: View {
                         RoundedRectangle(cornerRadius: 12, style: .continuous)
                             .stroke(SunbeamTheme.hairline, lineWidth: 0.6)
                     )
+                    .shadow(color: Color.black.opacity(0.035), radius: 10, x: 0, y: 4)
                 }
                 .padding(.horizontal, 16)
                 .padding(.top, 6)
